@@ -1,4 +1,4 @@
-import type { MapProjectionMode, TimeOfDayMode, WindowViewMode } from './flight';
+import type { MapProjectionMode, MapStyleId, TimeOfDayMode, WindowViewMode } from './flight';
 
 export type AppScreen = 'book' | 'inflight' | 'log';
 
@@ -12,6 +12,7 @@ export interface UserSettings {
   chimesEnabled: boolean;
   lastWindowMode: WindowViewMode;
   lastMapMode: MapProjectionMode;
+  lastMapStyle: MapStyleId;
   timeOfDay: TimeOfDayMode;
   windowShadeLevel: number;
   distanceUnit: 'km' | 'nm';
@@ -28,6 +29,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   chimesEnabled: true,
   lastWindowMode: 'wing',
   lastMapMode: 'globe',
+  lastMapStyle: 'dark',
   timeOfDay: 'auto',
   windowShadeLevel: 0.15,
   distanceUnit: 'km',

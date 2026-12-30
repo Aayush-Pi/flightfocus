@@ -13,11 +13,56 @@ export type WindowViewMode = 'wing' | 'horizon' | 'split' | 'pure';
 
 export type MapProjectionMode = 'globe' | 'flat';
 
+export type MapStyleId = 'dark' | 'fiord' | 'satellite';
+
 export type TimeOfDayMode = 'auto' | 'dawn' | 'day' | 'golden' | 'night';
 
 export interface GeoPoint {
   lat: number;
   lon: number;
+}
+
+export interface GeoJsonLineFeature {
+  type: 'Feature';
+  properties: Record<string, string | number | boolean | null>;
+  geometry: {
+    type: 'LineString';
+    coordinates: [number, number][];
+  };
+}
+
+export interface GeoJsonPointFeature {
+  type: 'Feature';
+  properties: {
+    iata: string;
+    city: string;
+    role: 'origin' | 'destination' | 'hub';
+    runwayDesignator?: string;
+    runwayHeadingDeg?: number;
+  };
+  geometry: {
+    type: 'Point';
+    coordinates: [number, number];
+  };
+}
+
+export interface FlightRouteGeoJson {
+  completed: GeoJsonLineFeature;
+  remaining: GeoJsonLineFeature;
+  fullPath: GeoJsonLineFeature;
+  airports: {
+    type: 'FeatureCollection';
+    features: GeoJsonPointFeature[];
+  };
+}
+
+export interface HistoryRoutesGeoJson {
+  type: 'FeatureCollection';
+  features: GeoJsonLineFeature[];
+  airports: {
+    type: 'FeatureCollection';
+    features: GeoJsonPointFeature[];
+  };
 }
 
 export interface FlightTelemetry {

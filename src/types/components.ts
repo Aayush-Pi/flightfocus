@@ -1,7 +1,9 @@
 import type { Aircraft, Airport } from './aviation';
 import type {
+  FlightPhase,
   FlightTelemetry,
   MapProjectionMode,
+  MapStyleId,
   TimeOfDayMode,
   WindowViewMode,
 } from './flight';
@@ -9,13 +11,30 @@ import type {
 export interface FlightMapProps {
   origin?: Airport;
   destination?: Airport;
+  aircraft?: Aircraft;
+  flightNumber?: string;
+  airports?: Airport[];
   telemetry?: FlightTelemetry | null;
   mode: MapProjectionMode;
   onModeChange?: (mode: MapProjectionMode) => void;
+  mapStyle?: MapStyleId;
+  onMapStyleChange?: (style: MapStyleId) => void;
   compact?: boolean;
   historyRoutes?: Array<{ origin: Airport; destination: Airport; count?: number }>;
   interactive?: boolean;
   className?: string;
+}
+
+export interface AircraftMarkerState {
+  headingDeg: number;
+  altitudeFt: number;
+  groundSpeedKts: number;
+  phase: FlightPhase;
+}
+
+export interface AircraftMarkerHandle {
+  element: HTMLButtonElement;
+  update: (state: AircraftMarkerState) => void;
 }
 
 export interface CabinWindowProps {
