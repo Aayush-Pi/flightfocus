@@ -42,9 +42,7 @@ import {
 } from './types';
 import './App.css';
 
-const TIMER_TICK_CALM_MS = 1000;
-const TIMER_TICK_DYNAMIC_MS = 500;
-const DYNAMIC_PHASES = new Set<FlightPhase>(['TAXI', 'TAKEOFF_CLIMB', 'DESCENT', 'LANDING']);
+const TIMER_TICK_MS = 1000; // Strict 1 Hz timer loop (never 500ms, never RAF)
 
 function computeElapsedMs(flight: ActiveFlightState, nowMs: number): number {
   if (flight.status === 'arrived') {
@@ -85,6 +83,9 @@ export function App() {
 
   const audioRef = useRef<CabinAudioEngine | null>(null);
   const prevPhaseRef = useRef<FlightPhase | null>(null);
+  const lastAudioPhaseRef = useRef<FlightPhase | null>(null);
+  const lastAudioStatusRef = useRef<ActiveFlightState['status'] | null>(null);
+  const lastAudioEngineTypeRef = useRef<Aircraft['engineType'] | null>(null);
   const keepAwakeRef = useRef(createKeepAwakeController());
   const settingsRef = useRef<UserSettings>(DEFAULT_USER_SETTINGS);
   settingsRef.current = settings;
@@ -197,13 +198,7 @@ export function App() {
     return { origin, destination, aircraft, elapsedMs, telemetry };
   }, [activeFlight, nowMs]);
 
-  const activePhase = activeContext?.telemetry.phase ?? null;
-  const timerTickMs =
-    settings.lastWindowMode === 'pure' || !activePhase || !DYNAMIC_PHASES.has(activePhase)
-      ? TIMER_TICK_CALM_MS
-      : TIMER_TICK_DYNAMIC_MS;
-
-  // Drift-free timer: 1000ms in CRUISE/BOARDING/Pure Mode, 500ms in dynamic phases + visibilitychange sync.
+  // Drift-free strict 1 Hz timer + pause when hidden + immediate visibilitychange resync.
   useEffect(() => {
     if (!activeFlight || activeFlight.status !== 'running') {
       return;
@@ -215,7 +210,7 @@ export function App() {
     };
     const startInterval = () => {
       if (intervalId !== null || document.hidden) return;
-      intervalId = window.setInterval(tick, timerTickMs);
+      intervalId = window.setInterval(tick, TIMER_TICK_MS);
     };
     const stopInterval = () => {
       if (intervalId !== null) {
@@ -243,7 +238,7 @@ export function App() {
       stopInterval();
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [activeFlight?.startedAt, activeFlight?.pausedAccumulatedMs, activeFlight?.status, timerTickMs]);
+  }, [activeFlight?.startedAt, activeFlight?.pausedAccumulatedMs, activeFlight?.status]);
 
   // Screen WakeLock / optional Capacitor keep-awake while actively in flight and running.
   useEffect(() => {
@@ -286,10 +281,13 @@ export function App() {
     }
   }, [activeFlight, activeContext]);
 
-  // Sync CabinAudioEngine with telemetry phase transitions.
+  // Sync CabinAudioEngine only on discrete phase/status/aircraft transitions (never every second in cruise).
   useEffect(() => {
     if (!activeFlight || !activeContext) {
       prevPhaseRef.current = null;
+      lastAudioPhaseRef.current = null;
+      lastAudioStatusRef.current = null;
+      lastAudioEngineTypeRef.current = null;
       return;
     }
 
@@ -300,12 +298,26 @@ export function App() {
     const engine = audioRef.current;
     if (!engine) return;
 
-    engine.setAircraftProfile(activeContext.aircraft.engineType);
+    const engineType = activeContext.aircraft.engineType;
+    if (lastAudioEngineTypeRef.current !== engineType) {
+      engine.setAircraftProfile(engineType);
+      lastAudioEngineTypeRef.current = engineType;
+    }
 
     if (activeFlight.status === 'running') {
-      engine.updatePhase(phase, altitudeFt, groundSpeedKts);
+      if (lastAudioPhaseRef.current !== phase || lastAudioStatusRef.current !== 'running') {
+        engine.updatePhase(phase, altitudeFt, groundSpeedKts);
+        lastAudioPhaseRef.current = phase;
+        lastAudioStatusRef.current = 'running';
+      }
     } else if (activeFlight.status === 'arrived') {
-      engine.updatePhase('ARRIVED', 0, 0);
+      if (lastAudioPhaseRef.current !== 'ARRIVED' || lastAudioStatusRef.current !== 'arrived') {
+        engine.updatePhase('ARRIVED', 0, 0);
+        lastAudioPhaseRef.current = 'ARRIVED';
+        lastAudioStatusRef.current = 'arrived';
+      }
+    } else if (activeFlight.status === 'paused') {
+      lastAudioStatusRef.current = 'paused';
     }
 
     if (prevPhase !== null && prevPhase !== phase) {
@@ -348,6 +360,9 @@ export function App() {
       });
 
       prevPhaseRef.current = 'BOARDING';
+      lastAudioPhaseRef.current = null;
+      lastAudioStatusRef.current = null;
+      lastAudioEngineTypeRef.current = null;
       setNowMs(startedAt);
       setActiveFlight(nextFlight);
       setScreen('inflight');
@@ -382,6 +397,7 @@ export function App() {
         pausedAt: currentNow,
       };
       activeFlightRef.current = next;
+      lastAudioStatusRef.current = 'paused';
       setNowMs(currentNow);
       setActiveFlight(next);
       void saveActiveFlight(next);
@@ -395,12 +411,15 @@ export function App() {
         pausedAccumulatedMs: prev.pausedAccumulatedMs + pausedDuration,
       };
       activeFlightRef.current = next;
+      lastAudioPhaseRef.current = null;
+      lastAudioStatusRef.current = null;
       setNowMs(currentNow);
       setActiveFlight(next);
       void saveActiveFlight(next);
       const aircraft = getAircraftById(next.plan.aircraftId) ?? AIRCRAFT[0];
       const engine = getAudioEngine();
       engine.setAircraftProfile(aircraft.engineType);
+      lastAudioEngineTypeRef.current = aircraft.engineType;
       void engine.start();
     }
   }, [getAudioEngine]);
@@ -657,6 +676,7 @@ export function App() {
                 mapStyle={settings.lastMapStyle}
                 onMapStyleChange={handleMapStyleChange}
                 compact={compact}
+                ecoMode={settings.ecoMode}
                 interactive={!compact}
               />
             )}
@@ -672,6 +692,7 @@ export function App() {
                 onShadeChange={(level) => handleUpdateSettings({ windowShadeLevel: level })}
                 paused={activeFlight.status === 'paused'}
                 compact={compact}
+                ecoMode={settings.ecoMode}
               />
             )}
           />
@@ -695,6 +716,7 @@ export function App() {
                 onMapStyleChange={handleMapStyleChange}
                 airports={AIRPORTS}
                 historyRoutes={routes}
+                ecoMode={settings.ecoMode}
                 interactive
               />
             )}

@@ -284,6 +284,47 @@
   border-color: rgba(245, 197, 66, 0.45);
 }
 
+.hud-eco-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background-color: var(--bg-obsidian);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+  letter-spacing: 0.04em;
+  transition:
+    border-color var(--dur-fast) var(--ease-instrument),
+    color var(--dur-fast) var(--ease-instrument),
+    background-color var(--dur-fast) var(--ease-instrument);
+}
+
+.hud-eco-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.hud-eco-btn.is-active {
+  color: var(--accent-amber);
+  border-color: rgba(245, 197, 66, 0.45);
+  background-color: var(--accent-amber-soft);
+}
+
+.hud-eco-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.hud-eco-btn.is-active .hud-eco-dot {
+  background-color: var(--accent-amber);
+}
+
 .hud-volume-slider {
   width: 84px;
   accent-color: var(--accent-amber);

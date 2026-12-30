@@ -35,12 +35,14 @@ if (typeof window !== 'undefined') {
   setWorkerUrl(maplibreWorkerUrl);
 }
 
-const ROUTE_GEOJSON_THROTTLE_MS = 2000; // 0.5 Hz cap for WebGL GeoJSON setData()
-const MARKER_CRUISE_MS = 250; // 4 Hz cap during CRUISE
-const MARKER_DYNAMIC_MS = 100; // 10 Hz cap during TAXI/TAKEOFF_CLIMB/DESCENT/LANDING
-const CAMERA_EASE_INTERVAL_MS = 4000; // >= 4s between follow camera eases
-const CAMERA_EASE_DURATION_MS = 900;
-const CAMERA_DRIFT_FRAC = 0.1; // > 10% viewport width/height drift triggers re-center ease
+const ROUTE_GEOJSON_THROTTLE_MS = 4000; // 0.25 Hz cap for WebGL GeoJSON setData()
+const MARKER_CRUISE_MS = 2000; // 0.5 Hz cap during CRUISE
+const MARKER_DYNAMIC_MS = 500; // 2 Hz cap during TAXI/TAKEOFF_CLIMB/DESCENT/LANDING
+const CAMERA_EASE_INTERVAL_MS = 5000; // >= 5s between follow camera eases in smooth mode
+const CAMERA_EASE_INTERVAL_ECO_MS = 6000; // >= 6s between follow camera jumps in Eco Mode
+const CAMERA_EASE_DURATION_MS = 650;
+const CAMERA_EASE_DURATION_ECO_MS = 400;
+const CAMERA_DRIFT_FRAC = 0.12; // > 12% viewport width/height drift triggers re-center
 const CAMERA_ZOOM_DELTA_THRESHOLD = 0.35;
 const HUB_VISIBLE_MAX_ZOOM = 6.0;
 const DEPARTURE_PHASES = new Set<FlightPhase>(['BOARDING', 'TAXI', 'TAKEOFF_CLIMB']);
@@ -671,6 +673,7 @@ export function FlightMap({
   mapStyle,
   onMapStyleChange,
   compact = false,
+  ecoMode = true,
   historyRoutes,
   interactive = true,
   className = '',
@@ -722,6 +725,7 @@ export function FlightMap({
     telemetry,
     mode,
     compact,
+    ecoMode,
     historyRoutes,
     interactive,
     activeStyle,
@@ -736,6 +740,7 @@ export function FlightMap({
     telemetry,
     mode,
     compact,
+    ecoMode,
     historyRoutes,
     interactive,
     activeStyle,
@@ -1003,11 +1008,15 @@ export function FlightMap({
     }
 
     if (forceCamera) {
-      map.easeTo({
-        ...camOptions,
-        duration: CAMERA_EASE_DURATION_MS,
-        essential: true,
-      });
+      if (p.ecoMode) {
+        map.jumpTo(camOptions);
+      } else {
+        map.easeTo({
+          ...camOptions,
+          duration: CAMERA_EASE_DURATION_MS,
+          essential: true,
+        });
+      }
       lastCameraEaseMsRef.current = now;
       lastCameraZoomRef.current = targetZoom;
       lastCameraPitchRef.current = targetPitch;
@@ -1021,7 +1030,7 @@ export function FlightMap({
     const pitchChanged =
       lastCameraPitchRef.current === null || lastCameraPitchRef.current !== targetPitch;
 
-    // Check screen-space drift from viewport center (> 10% width/height)
+    // Check screen-space drift from viewport center (> 12% width/height)
     let drifted = false;
     const container = containerRef.current;
     if (container) {
@@ -1040,14 +1049,19 @@ export function FlightMap({
     }
 
     const isStationaryPhase = p.telemetry.phase === 'BOARDING' || p.telemetry.phase === 'ARRIVED';
-    const intervalElapsed = !isStationaryPhase && elapsedSinceEase >= CAMERA_EASE_INTERVAL_MS;
+    const followIntervalMs = p.ecoMode ? CAMERA_EASE_INTERVAL_ECO_MS : CAMERA_EASE_INTERVAL_MS;
+    const intervalElapsed = !isStationaryPhase && elapsedSinceEase >= followIntervalMs;
 
     if (zoomShifted || pitchChanged || drifted || intervalElapsed) {
-      map.easeTo({
-        ...camOptions,
-        duration: CAMERA_EASE_DURATION_MS,
-        essential: true,
-      });
+      if (p.ecoMode) {
+        map.jumpTo(camOptions);
+      } else {
+        map.easeTo({
+          ...camOptions,
+          duration: CAMERA_EASE_DURATION_MS,
+          essential: true,
+        });
+      }
       lastCameraEaseMsRef.current = now;
       lastCameraZoomRef.current = targetZoom;
       lastCameraPitchRef.current = targetPitch;
@@ -1119,7 +1133,7 @@ export function FlightMap({
       (isRunwayPhase(prevPhase) || isRunwayPhase(curPhase));
     lastPhaseRef.current = curPhase;
 
-    // 1. Route GeoJSON (0.5 Hz = 2000ms cap; immediate on load / route / runway-phase change)
+    // 1. Route GeoJSON (0.25 Hz = 4000ms cap; immediate on load / route / runway-phase change)
     const routeElapsed = now - lastRouteDataMsRef.current;
     if (forceRoute || runwayPhaseChanged || lastRouteDataMsRef.current === 0 || routeElapsed >= ROUTE_GEOJSON_THROTTLE_MS) {
       if (pendingRouteTimerRef.current !== null) {
@@ -1137,7 +1151,7 @@ export function FlightMap({
       }, ROUTE_GEOJSON_THROTTLE_MS - routeElapsed);
     }
 
-    // 2. Aircraft Marker (4 Hz CRUISE, 10 Hz dynamic, 0 Hz BOARDING/ARRIVED once placed)
+    // 2. Aircraft Marker (0.5 Hz CRUISE, 2 Hz dynamic, 0 Hz BOARDING/ARRIVED once placed)
     const markerInterval = getMarkerIntervalMs(curPhase);
     const markerNeedsFirstDraw = !aircraftMarkerRef.current || phaseChanged || forceRoute;
     const markerElapsed = now - lastMarkerUpdateMsRef.current;
@@ -1158,7 +1172,7 @@ export function FlightMap({
       }, markerInterval - markerElapsed);
     }
 
-    // 3. Follow Plane Camera (jumpTo on lock, easeTo gated by 4000ms / 10% drift / >=0.35 zoom)
+    // 3. Follow Plane Camera (jumpTo on lock & in Eco Mode; easeTo gated by 5000ms / 12% drift / >=0.35 zoom)
     applyFollowCamera(map, false);
   }
 
@@ -1378,7 +1392,11 @@ export function FlightMap({
     if (propsRef.current.telemetry && followRef.current) {
       scheduleSceneUpdate(true);
     } else if (propsRef.current.telemetry && !followRef.current && mode === 'flat') {
-      map.easeTo({ pitch: 0, duration: 350, essential: true });
+      if (propsRef.current.ecoMode) {
+        map.jumpTo({ pitch: 0 });
+      } else {
+        map.easeTo({ pitch: 0, duration: CAMERA_EASE_DURATION_ECO_MS, essential: true });
+      }
     } else if (!propsRef.current.telemetry) {
       hasFittedStaticRef.current = false;
       scheduleSceneUpdate(true);

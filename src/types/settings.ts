@@ -16,6 +16,7 @@ export interface UserSettings {
   timeOfDay: TimeOfDayMode;
   windowShadeLevel: number;
   distanceUnit: 'km' | 'nm';
+  ecoMode: boolean;
   customIntentTags: string[];
 }
 
@@ -33,5 +34,6 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   timeOfDay: 'auto',
   windowShadeLevel: 0.15,
   distanceUnit: 'km',
+  ecoMode: true,
   customIntentTags: [],
 };

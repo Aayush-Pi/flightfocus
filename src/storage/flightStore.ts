@@ -224,6 +224,8 @@ function mergeSettings(raw: unknown): UserSettings {
       r.distanceUnit === 'km' || r.distanceUnit === 'nm'
         ? r.distanceUnit
         : DEFAULT_USER_SETTINGS.distanceUnit,
+    ecoMode:
+      typeof r.ecoMode === 'boolean' ? r.ecoMode : DEFAULT_USER_SETTINGS.ecoMode,
     customIntentTags: customTags,
   };
 }

@@ -188,7 +188,8 @@ export class CabinAudioEngine {
   private masterGain: GainNode | null = null;
   private chimeGain: GainNode | null = null;
 
-  private noiseBuffer: AudioBuffer | null = null;
+  private cachedNoiseBuffer: AudioBuffer | null = null;
+  private cachedNoiseBufferCtx: AudioContext | null = null;
   private noiseSource: AudioBufferSourceNode | null = null;
   private noiseHighpass: BiquadFilterNode | null = null;
   private noiseLowpass: BiquadFilterNode | null = null;
@@ -197,6 +198,7 @@ export class CabinAudioEngine {
   private rumbleSource: AudioBufferSourceNode | null = null;
   private rumbleLowpass: BiquadFilterNode | null = null;
   private rumbleGain: GainNode | null = null;
+  private rumbleStopTimerId: ReturnType<typeof setTimeout> | null = null;
 
   private engineOscA: OscillatorNode | null = null;
   private engineOscB: OscillatorNode | null = null;
@@ -220,6 +222,7 @@ export class CabinAudioEngine {
   private currentPhase: FlightPhase = 'BOARDING';
   private currentAltitudeFt = 0;
   private currentSpeedKts = 0;
+  private lastAppliedKey: string | null = null;
 
   private ensureContext(): AudioContext | null {
     if (this.disposed) return null;
@@ -242,11 +245,25 @@ export class CabinAudioEngine {
       chimeGain.connect(ctx.destination);
       this.chimeGain = chimeGain;
 
-      this.noiseBuffer = this.createCabinNoiseBuffer(ctx);
+      this.ensureNoiseBuffer(ctx);
       return ctx;
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Returns the single pre-baked static 4-second brown/pink noise AudioBuffer,
+   * generated strictly ONCE per AudioContext.
+   */
+  private ensureNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.cachedNoiseBuffer && this.cachedNoiseBufferCtx === ctx) {
+      return this.cachedNoiseBuffer;
+    }
+    const buffer = this.createCabinNoiseBuffer(ctx);
+    this.cachedNoiseBuffer = buffer;
+    this.cachedNoiseBufferCtx = ctx;
+    return buffer;
   }
 
   /**
@@ -302,17 +319,117 @@ export class CabinAudioEngine {
     return buffer;
   }
 
-  private buildAmbienceGraph(ctx: AudioContext): void {
-    if (!this.masterGain || !this.noiseBuffer) return;
+  private isGroundRumblePhase(): boolean {
+    if (this.currentAltitudeFt >= 1500) return false;
+    return (
+      this.currentPhase === 'TAXI' ||
+      this.currentPhase === 'TAKEOFF_CLIMB' ||
+      this.currentPhase === 'LANDING'
+    );
+  }
 
+  private clearRumbleStopTimer(): void {
+    if (this.rumbleStopTimerId !== null) {
+      clearTimeout(this.rumbleStopTimerId);
+      this.rumbleStopTimerId = null;
+    }
+  }
+
+  private stopRumbleNow(): void {
+    this.clearRumbleStopTimer();
+    if (this.rumbleSource) {
+      try {
+        this.rumbleSource.stop();
+      } catch {
+        // Already stopped
+      }
+      try {
+        this.rumbleSource.disconnect();
+      } catch {
+        // Already disconnected
+      }
+      this.rumbleSource = null;
+    }
+    if (this.rumbleLowpass) {
+      try {
+        this.rumbleLowpass.disconnect();
+      } catch {
+        // Already disconnected
+      }
+      this.rumbleLowpass = null;
+    }
+    if (this.rumbleGain) {
+      try {
+        this.rumbleGain.disconnect();
+      } catch {
+        // Already disconnected
+      }
+      this.rumbleGain = null;
+    }
+  }
+
+  private ensureRumbleGraph(ctx: AudioContext, initialGain: number): void {
+    if (!this.masterGain) return;
+    this.clearRumbleStopTimer();
+    if (this.rumbleSource && this.rumbleGain) return;
+
+    const now = ctx.currentTime;
+    const buffer = this.ensureNoiseBuffer(ctx);
+
+    const rumbleSource = ctx.createBufferSource();
+    rumbleSource.buffer = buffer;
+    rumbleSource.loop = true;
+    rumbleSource.playbackRate.setValueAtTime(0.65, now);
+
+    const rumbleLowpass = ctx.createBiquadFilter();
+    rumbleLowpass.type = 'lowpass';
+    rumbleLowpass.frequency.setValueAtTime(58, now);
+    rumbleLowpass.Q.value = 1.4;
+
+    const rumbleGain = ctx.createGain();
+    rumbleGain.gain.setValueAtTime(0.0001, now);
+    if (initialGain > 0.0001) {
+      rumbleGain.gain.setTargetAtTime(initialGain, now, 0.25);
+    }
+
+    rumbleSource.connect(rumbleLowpass);
+    rumbleLowpass.connect(rumbleGain);
+    rumbleGain.connect(this.masterGain);
+    rumbleSource.start(now);
+
+    this.rumbleSource = rumbleSource;
+    this.rumbleLowpass = rumbleLowpass;
+    this.rumbleGain = rumbleGain;
+  }
+
+  private scheduleRumbleStop(ctx: AudioContext): void {
+    if (!this.rumbleSource) return;
+    if (this.rumbleGain) {
+      const now = ctx.currentTime;
+      this.rumbleGain.gain.cancelScheduledValues(now);
+      this.rumbleGain.gain.setTargetAtTime(0.0001, now, 0.08);
+    }
+    if (this.rumbleStopTimerId !== null) return;
+    this.rumbleStopTimerId = setTimeout(() => {
+      this.rumbleStopTimerId = null;
+      if (!this.isGroundRumblePhase() || !this.running) {
+        this.stopRumbleNow();
+      }
+    }, 320);
+  }
+
+  private buildAmbienceGraph(ctx: AudioContext): void {
+    if (!this.masterGain) return;
+
+    const buffer = this.ensureNoiseBuffer(ctx);
     const now = ctx.currentTime;
     const profile = ENGINE_PROFILES[this.engineType];
     const target = PHASE_TARGETS[this.currentPhase];
     const initFreq = profile.baseFreqHz * target.engineFreqRatio;
 
-    // 1. Filtered pressurized airflow noise
+    // 1. Filtered pressurized airflow noise (static cached 4s buffer looped cleanly)
     const noiseSource = ctx.createBufferSource();
-    noiseSource.buffer = this.noiseBuffer;
+    noiseSource.buffer = buffer;
     noiseSource.loop = true;
 
     const noiseHighpass = ctx.createBiquadFilter();
@@ -333,25 +450,7 @@ export class CabinAudioEngine {
     noiseLowpass.connect(noiseGain);
     noiseGain.connect(this.masterGain);
 
-    // 2. Runway-rumble vibration texture (sub-60Hz low-pass filtered ground roll)
-    const rumbleSource = ctx.createBufferSource();
-    rumbleSource.buffer = this.noiseBuffer;
-    rumbleSource.loop = true;
-    rumbleSource.playbackRate.setValueAtTime(0.65, now);
-
-    const rumbleLowpass = ctx.createBiquadFilter();
-    rumbleLowpass.type = 'lowpass';
-    rumbleLowpass.frequency.setValueAtTime(58, now);
-    rumbleLowpass.Q.value = 1.4;
-
-    const rumbleGain = ctx.createGain();
-    rumbleGain.gain.setValueAtTime(0.0001, now);
-
-    rumbleSource.connect(rumbleLowpass);
-    rumbleLowpass.connect(rumbleGain);
-    rumbleGain.connect(this.masterGain);
-
-    // 3. Aircraft-profiled harmonic engine hum + optional turboprop AM LFO
+    // 2. Aircraft-profiled harmonic engine hum + optional turboprop AM LFO
     const engineOscA = ctx.createOscillator();
     engineOscA.type = 'sine';
     engineOscA.frequency.setValueAtTime(initFreq, now);
@@ -392,7 +491,6 @@ export class CabinAudioEngine {
     engineGain.connect(this.masterGain);
 
     noiseSource.start(now);
-    rumbleSource.start(now);
     engineOscA.start(now);
     engineOscB.start(now);
     engineOscSub.start(now);
@@ -403,10 +501,6 @@ export class CabinAudioEngine {
     this.noiseLowpass = noiseLowpass;
     this.noiseGain = noiseGain;
 
-    this.rumbleSource = rumbleSource;
-    this.rumbleLowpass = rumbleLowpass;
-    this.rumbleGain = rumbleGain;
-
     this.engineOscA = engineOscA;
     this.engineOscB = engineOscB;
     this.engineOscSub = engineOscSub;
@@ -416,6 +510,12 @@ export class CabinAudioEngine {
     this.propLfoGain = propLfoGain;
     this.engineGain = engineGain;
     this.running = true;
+    this.lastAppliedKey = null;
+
+    // 3. Spin up runway-rumble source strictly during ground phases (< 1,500 ft)
+    if (this.isGroundRumblePhase()) {
+      this.ensureRumbleGraph(ctx, this.computeRunwayRumbleGain());
+    }
   }
 
   private teardownAmbienceGraph(): void {
@@ -442,14 +542,12 @@ export class CabinAudioEngine {
       }
     };
 
+    this.stopRumbleNow();
+
     stopAndDisconnect(this.noiseSource);
     disconnect(this.noiseHighpass);
     disconnect(this.noiseLowpass);
     disconnect(this.noiseGain);
-
-    stopAndDisconnect(this.rumbleSource);
-    disconnect(this.rumbleLowpass);
-    disconnect(this.rumbleGain);
 
     stopAndDisconnect(this.engineOscA);
     stopAndDisconnect(this.engineOscB);
@@ -465,10 +563,6 @@ export class CabinAudioEngine {
     this.noiseLowpass = null;
     this.noiseGain = null;
 
-    this.rumbleSource = null;
-    this.rumbleLowpass = null;
-    this.rumbleGain = null;
-
     this.engineOscA = null;
     this.engineOscB = null;
     this.engineOscSub = null;
@@ -478,6 +572,7 @@ export class CabinAudioEngine {
     this.propLfoGain = null;
     this.engineGain = null;
     this.running = false;
+    this.lastAppliedKey = null;
   }
 
   private clearSuspendTimer(): void {
@@ -571,8 +666,15 @@ export class CabinAudioEngine {
     }
   }
 
-  private applyPhaseTargets(): void {
+  private applyPhaseTargets(force = false): void {
     if (!this.ctx || !this.running) return;
+    const isGroundRumble = this.isGroundRumblePhase();
+    const signature = `${this.engineType}|${this.currentPhase}|${isGroundRumble ? 1 : 0}`;
+    if (!force && this.lastAppliedKey === signature) {
+      return;
+    }
+    this.lastAppliedKey = signature;
+
     const now = this.ctx.currentTime;
     const base = PHASE_TARGETS[this.currentPhase];
     const profile = ENGINE_PROFILES[this.engineType];
@@ -613,9 +715,17 @@ export class CabinAudioEngine {
         PARAM_TIME_CONSTANT_SEC,
       );
     }
-    if (this.rumbleGain) {
-      this.rumbleGain.gain.setTargetAtTime(targetRumbleGain, now, 0.28);
+
+    // Keep runway-rumble source stopped & disconnected when airborne above 1,500 ft / CRUISE
+    if (isGroundRumble && targetRumbleGain > 0.0005) {
+      this.ensureRumbleGraph(this.ctx, targetRumbleGain);
+      if (this.rumbleGain) {
+        this.rumbleGain.gain.setTargetAtTime(targetRumbleGain, now, 0.28);
+      }
+    } else if (this.rumbleSource) {
+      this.scheduleRumbleStop(this.ctx);
     }
+
     if (this.engineGain) {
       this.engineGain.gain.setTargetAtTime(targetEngineGain, now, PARAM_TIME_CONSTANT_SEC);
     }
@@ -686,7 +796,7 @@ export class CabinAudioEngine {
     }
 
     this.applyGainTargets();
-    this.applyPhaseTargets();
+    this.applyPhaseTargets(true);
   }
 
   stop(): void {
@@ -724,14 +834,25 @@ export class CabinAudioEngine {
     const next: AircraftEngineType = ENGINE_PROFILES[engineType] ? engineType : 'twin-jet';
     if (this.engineType === next && this.running) return;
     this.engineType = next;
-    this.applyPhaseTargets();
+    this.lastAppliedKey = null;
+    this.applyPhaseTargets(true);
   }
 
   updatePhase(phase: FlightPhase, altitudeFt: number, speedKts: number): void {
+    const nextAlt = Number.isFinite(altitudeFt) ? Math.max(0, altitudeFt) : 0;
+    const nextSpd = Number.isFinite(speedKts) ? Math.max(0, speedKts) : 0;
+    const prevRumble = this.isGroundRumblePhase();
+    const phaseChanged = this.currentPhase !== phase;
+
     this.currentPhase = phase;
-    this.currentAltitudeFt = Number.isFinite(altitudeFt) ? Math.max(0, altitudeFt) : 0;
-    this.currentSpeedKts = Number.isFinite(speedKts) ? Math.max(0, speedKts) : 0;
-    this.applyPhaseTargets();
+    this.currentAltitudeFt = nextAlt;
+    this.currentSpeedKts = nextSpd;
+
+    const nextRumble = this.isGroundRumblePhase();
+    if (!phaseChanged && prevRumble === nextRumble) {
+      return;
+    }
+    this.applyPhaseTargets(true);
   }
 
   playSeatbeltChime(double = false): void {
@@ -819,7 +940,8 @@ export class CabinAudioEngine {
     }
     this.masterGain = null;
     this.chimeGain = null;
-    this.noiseBuffer = null;
+    this.cachedNoiseBuffer = null;
+    this.cachedNoiseBufferCtx = null;
 
     if (this.ctx) {
       const ctx = this.ctx;

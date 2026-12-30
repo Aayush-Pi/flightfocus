@@ -412,8 +412,20 @@ export function InFlightHUD({
           )}
         </div>
 
-        {/* Actions: Fullscreen, Pause, Abort */}
+        {/* Actions: Eco, Fullscreen, Pause, Abort */}
         <div class="hud-control-group hud-actions-group">
+          <button
+            type="button"
+            class={`hud-eco-btn mono ${settings.ecoMode ? 'is-active' : ''}`}
+            aria-label={settings.ecoMode ? 'Disable Eco Mode' : 'Enable Eco Mode'}
+            aria-pressed={settings.ecoMode}
+            title="Eco Mode: 12 FPS + static cruise for <5% CPU"
+            onClick={() => onUpdateSettings({ ecoMode: !settings.ecoMode })}
+          >
+            <span class="hud-eco-dot" aria-hidden="true" />
+            <span>ECO</span>
+          </button>
+
           <button
             type="button"
             class="hud-icon-btn mono"

@@ -9,11 +9,23 @@ import type {
 import './CabinWindow.css';
 
 const MAX_DPR = 1.25; // Sharp rendering on Intel UHD Graphics without VRAM bloat
+const ECO_STATIC_INTERVAL_MS = 15_000; // 15s solar progression during CRUISE/BOARDING/ARRIVED (~0% CPU)
+const ECO_DYNAMIC_INTERVAL_MS = 1000 / 12; // ~83ms (12 FPS) during dynamic phases in Eco Mode
+const SMOOTH_BOARDING_INTERVAL_MS = 1000 / 4; // 250ms (4 FPS) in Smooth Mode
+const SMOOTH_CRUISE_INTERVAL_MS = 1000 / 20; // 50ms (20 FPS) in Smooth Mode
+const SMOOTH_DYNAMIC_INTERVAL_MS = 1000 / 24; // ~41.7ms (24 FPS) in Smooth Mode
 
-function getFrameIntervalMs(phase: FlightPhase): number {
-  if (phase === 'BOARDING' || phase === 'ARRIVED') return 1000 / 6; // 6 FPS (gentle beacon/strobe blink)
-  if (phase === 'CRUISE') return 1000 / 20; // 20 FPS (slowly drifting clouds)
-  return 1000 / 24; // 24 FPS (TAXI, TAKEOFF_CLIMB, DESCENT, LANDING)
+function isStaticEcoPhase(phase: FlightPhase): boolean {
+  return phase === 'CRUISE' || phase === 'BOARDING' || phase === 'ARRIVED';
+}
+
+function getFrameIntervalMs(phase: FlightPhase, ecoMode: boolean): number {
+  if (ecoMode) {
+    return isStaticEcoPhase(phase) ? ECO_STATIC_INTERVAL_MS : ECO_DYNAMIC_INTERVAL_MS;
+  }
+  if (phase === 'BOARDING' || phase === 'ARRIVED') return SMOOTH_BOARDING_INTERVAL_MS;
+  if (phase === 'CRUISE') return SMOOTH_CRUISE_INTERVAL_MS;
+  return SMOOTH_DYNAMIC_INTERVAL_MS;
 }
 
 interface OffscreenCache {
@@ -1991,6 +2003,7 @@ export function CabinWindow({
   onShadeChange,
   paused = false,
   compact = false,
+  ecoMode = true,
   className = '',
 }: CabinWindowProps) {
   const frameRef = useRef<HTMLDivElement>(null);
@@ -1998,6 +2011,7 @@ export function CabinWindow({
   const skyCacheRef = useRef<OffscreenCache | null>(null);
   const wingCacheRef = useRef<OffscreenCache | null>(null);
   const sizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+  const timerRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastDrawRef = useRef<number>(0);
   const animTimeRef = useRef<number>(0);
@@ -2022,6 +2036,7 @@ export function CabinWindow({
     shade: clampedShade,
     paused,
     compact,
+    ecoMode,
   });
   propsRef.current = {
     aircraft,
@@ -2033,6 +2048,7 @@ export function CabinWindow({
     shade: clampedShade,
     paused,
     compact,
+    ecoMode,
   };
 
   function computeScrollSpeed(tel: FlightTelemetry, isPaused: boolean): number {
@@ -2464,6 +2480,10 @@ export function CabinWindow({
   }
 
   function stopLoop(): void {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -2479,35 +2499,50 @@ export function CabinWindow({
     return true;
   }
 
-  function startLoop(): void {
-    if (rafRef.current !== null) return;
+  function scheduleNextTick(): void {
+    if (timerRef.current !== null || rafRef.current !== null) return;
     if (!shouldAnimate()) return;
 
-    lastTickRef.current = performance.now();
+    const p = propsRef.current;
+    const intervalMs = getFrameIntervalMs(p.telemetry.phase, p.ecoMode);
+    const elapsed = lastDrawRef.current === 0 ? intervalMs : performance.now() - lastDrawRef.current;
+    const delayMs = Math.max(0, Math.round(intervalMs - elapsed));
 
-    const loop = (now: number) => {
-      rafRef.current = null;
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
       if (!shouldAnimate()) return;
 
-      const p = propsRef.current;
-      const intervalMs = getFrameIntervalMs(p.telemetry.phase);
-      const elapsed = now - lastDrawRef.current;
-      if (elapsed >= intervalMs || lastDrawRef.current === 0) {
-        const dtSec = Math.min((now - lastTickRef.current) / 1000, 0.25);
+      rafRef.current = requestAnimationFrame((now) => {
+        rafRef.current = null;
+        if (!shouldAnimate()) return;
+
+        const cur = propsRef.current;
+        const dtSec = Math.min(Math.max(0, (now - lastTickRef.current) / 1000), 0.25);
         lastTickRef.current = now;
-        animTimeRef.current += dtSec;
-        scrollDistRef.current += dtSec * computeScrollSpeed(p.telemetry, p.paused);
+
+        // In Eco Mode static phases (CRUISE/BOARDING/ARRIVED), hold clouds/stars still
+        // and only refresh the frame every 15s for gentle solar/altitude progression (~0% CPU).
+        const ecoStatic = cur.ecoMode && isStaticEcoPhase(cur.telemetry.phase);
+        if (!ecoStatic) {
+          animTimeRef.current += dtSec;
+          scrollDistRef.current += dtSec * computeScrollSpeed(cur.telemetry, cur.paused);
+        }
+
         lastDrawRef.current = now;
         drawScene(animTimeRef.current);
-      }
-
-      rafRef.current = requestAnimationFrame(loop);
-    };
-
-    rafRef.current = requestAnimationFrame(loop);
+        scheduleNextTick();
+      });
+    }, delayMs);
   }
 
-  // Lifecycle: ResizeObserver, visibilitychange, and adaptive FPS RAF loop
+  function startLoop(): void {
+    if (timerRef.current !== null || rafRef.current !== null) return;
+    if (!shouldAnimate()) return;
+    lastTickRef.current = performance.now();
+    scheduleNextTick();
+  }
+
+  // Lifecycle: ResizeObserver, visibilitychange, and zero-busy-loop setTimeout scheduler
   useEffect(() => {
     if (viewMode === 'pure') {
       stopLoop();
@@ -2557,7 +2592,7 @@ export function CabinWindow({
       else window.removeEventListener('resize', updateSize);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [viewMode, paused, isFullyShaded]);
+  }, [viewMode, paused, isFullyShaded, ecoMode, telemetry.phase]);
 
   // Release offscreen caches on unmount.
   useEffect(() => {
@@ -2567,12 +2602,22 @@ export function CabinWindow({
     };
   }, []);
 
-  // Immediate crisp redraw when visual props change while paused
+  // Immediate crisp redraw on discrete visual prop changes (never every 1s telemetry tick in cruise)
   useEffect(() => {
     if (viewMode === 'pure' || document.hidden || isFullyShaded) return;
     drawScene(animTimeRef.current);
     lastDrawRef.current = performance.now();
-  }, [aircraft, telemetry, timeOfDay, viewMode, compact, origin, destination, isFullyShaded]);
+  }, [
+    aircraft.id,
+    telemetry.phase,
+    timeOfDay,
+    viewMode,
+    compact,
+    origin.iata,
+    destination.iata,
+    isFullyShaded,
+    ecoMode,
+  ]);
 
   // Interactive shade calculation from vertical pointer position inside frame
   const applyShadeFromClientY = (clientY: number) => {

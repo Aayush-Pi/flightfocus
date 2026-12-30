@@ -20,6 +20,7 @@ export interface FlightMapProps {
   mapStyle?: MapStyleId;
   onMapStyleChange?: (style: MapStyleId) => void;
   compact?: boolean;
+  ecoMode?: boolean;
   historyRoutes?: Array<{ origin: Airport; destination: Airport; count?: number }>;
   interactive?: boolean;
   className?: string;
@@ -54,5 +55,6 @@ export interface CabinWindowProps {
   onShadeChange: (level: number) => void;
   paused?: boolean;
   compact?: boolean;
+  ecoMode?: boolean;
   className?: string;
 }
