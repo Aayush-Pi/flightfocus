@@ -15,6 +15,7 @@ import {
   pickRandomRoute,
   recommendRoutes,
 } from './engine/flightMath';
+import { createKeepAwakeController } from './platform/keepAwake';
 import {
   deleteSession,
   exportBackupJson,
@@ -81,7 +82,7 @@ export function App() {
 
   const audioRef = useRef<CabinAudioEngine | null>(null);
   const prevPhaseRef = useRef<FlightPhase | null>(null);
-  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const keepAwakeRef = useRef(createKeepAwakeController());
   const settingsRef = useRef<UserSettings>(DEFAULT_USER_SETTINGS);
   settingsRef.current = settings;
   const activeFlightRef = useRef<ActiveFlightState | null>(null);
@@ -198,63 +199,30 @@ export function App() {
     };
   }, [activeFlight?.startedAt, activeFlight?.pausedAccumulatedMs, activeFlight?.status]);
 
-  // Screen WakeLock while actively in flight and running.
+  // Screen WakeLock / optional Capacitor keep-awake while actively in flight and running.
   useEffect(() => {
+    const keepAwake = keepAwakeRef.current;
     const shouldHold =
       screen === 'inflight' && activeFlight !== null && activeFlight.status === 'running';
-    let cancelled = false;
-
-    const releaseWakeLock = () => {
-      const sentinel = wakeLockRef.current;
-      wakeLockRef.current = null;
-      if (sentinel) {
-        void sentinel.release().catch(() => {
-          // Ignore release errors when browser already released the lock.
-        });
-      }
-    };
-
-    const requestWakeLock = async () => {
-      if (cancelled || !shouldHold || document.hidden || wakeLockRef.current) return;
-      if (!navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') return;
-      try {
-        const sentinel = await navigator.wakeLock.request('screen');
-        if (cancelled || document.hidden) {
-          void sentinel.release().catch(() => {
-            // Ignore release errors when browser already released the lock.
-          });
-          return;
-        }
-        wakeLockRef.current = sentinel;
-        sentinel.addEventListener('release', () => {
-          if (wakeLockRef.current === sentinel) {
-            wakeLockRef.current = null;
-          }
-        });
-      } catch {
-        // WakeLock is optional; ignore permission or unsupported errors.
-      }
-    };
 
     if (!shouldHold) {
-      releaseWakeLock();
+      keepAwake.release();
       return;
     }
 
-    void requestWakeLock();
+    void keepAwake.acquire();
     const onVisibilityChange = () => {
       if (document.hidden) {
-        releaseWakeLock();
+        keepAwake.release();
       } else {
-        void requestWakeLock();
+        void keepAwake.acquire();
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
-      cancelled = true;
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      releaseWakeLock();
+      keepAwake.release();
     };
   }, [screen, activeFlight?.status]);
 

@@ -1,0 +1,15 @@
+{
+  "appId": "com.flightfocus.app",
+  "appName": "FlightFocus",
+  "webDir": "dist",
+  "backgroundColor": "#0D0F12",
+  "android": {
+    "backgroundColor": "#0D0F12",
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

@@ -8,15 +8,19 @@
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
     "typecheck": "tsc --noEmit",
-    "launch": "./start.sh"
+    "launch": "./start.sh",
+    "android:add": "npx cap add android",
+    "android:sync": "npm run build && npx cap sync android"
   },
   "dependencies": {
+    "@capacitor/core": "^7.6.11",
     "d3-geo": "^3.1.2",
     "preact": "^11.3.0",
     "topojson-client": "^3.1.0",
     "world-atlas": "^2.0.2"
   },
   "devDependencies": {
+    "@capacitor/cli": "^7.6.11",
     "@preact/preset-vite": "^2.10.6",
     "@types/d3-geo": "^3.1.1",
     "@types/topojson-client": "^3.1.5",
