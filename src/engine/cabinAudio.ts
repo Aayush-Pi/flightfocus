@@ -2,6 +2,7 @@ import type { AircraftEngineType, FlightPhase } from '../types';
 
 const NOISE_BUFFER_SECONDS = 4;
 const MASTER_RAMP_SEC = 0.08;
+const SUSPEND_AFTER_FADE_MS = 260;
 const PARAM_TIME_CONSTANT_SEC = 0.35;
 
 interface PhaseAcousticTarget {
@@ -210,8 +211,10 @@ export class CabinAudioEngine {
   private chimesEnabled = true;
   private volume = 0.5;
   private running = false;
+  private wantAmbience = false;
   private disposed = false;
   private startToken = 0;
+  private suspendTimerId: ReturnType<typeof setTimeout> | null = null;
 
   private engineType: AircraftEngineType = 'twin-jet';
   private currentPhase: FlightPhase = 'BOARDING';
@@ -477,6 +480,28 @@ export class CabinAudioEngine {
     this.running = false;
   }
 
+  private clearSuspendTimer(): void {
+    if (this.suspendTimerId !== null) {
+      clearTimeout(this.suspendTimerId);
+      this.suspendTimerId = null;
+    }
+  }
+
+  private scheduleSuspend(): void {
+    if (!this.ctx || this.ctx.state !== 'running' || this.suspendTimerId !== null) {
+      return;
+    }
+    this.suspendTimerId = setTimeout(() => {
+      this.suspendTimerId = null;
+      if (this.disposed || !this.ctx || this.ctx.state !== 'running') return;
+      if (!this.running || !this.enabled || this.volume <= 0) {
+        void this.ctx.suspend().catch(() => {
+          // Ignore suspend errors
+        });
+      }
+    }, SUSPEND_AFTER_FADE_MS);
+  }
+
   private applyGainTargets(): void {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
@@ -491,6 +516,40 @@ export class CabinAudioEngine {
       this.chimeGain.gain.cancelScheduledValues(now);
       this.chimeGain.gain.setTargetAtTime(chimeLevel, now, MASTER_RAMP_SEC);
     }
+  }
+
+  private syncPowerState(): void {
+    if (this.disposed) return;
+    const shouldBeAudible = this.enabled && this.volume > 0;
+
+    if (!shouldBeAudible) {
+      this.applyGainTargets();
+      this.scheduleSuspend();
+      return;
+    }
+
+    this.clearSuspendTimer();
+    if (this.wantAmbience && !this.running) {
+      void this.start();
+      return;
+    }
+
+    if (this.ctx && this.ctx.state === 'suspended' && this.running) {
+      void this.ctx
+        .resume()
+        .then(() => {
+          if (!this.disposed && this.enabled && this.volume > 0) {
+            this.applyGainTargets();
+            this.applyPhaseTargets();
+          }
+        })
+        .catch(() => {
+          // Autoplay policy blocked resume until a user gesture occurs.
+        });
+      return;
+    }
+
+    this.applyGainTargets();
   }
 
   private computeRunwayRumbleGain(): number {
@@ -594,6 +653,15 @@ export class CabinAudioEngine {
 
   async start(): Promise<void> {
     if (this.disposed) return;
+    this.wantAmbience = true;
+
+    if (!this.enabled || this.volume <= 0) {
+      this.applyGainTargets();
+      this.scheduleSuspend();
+      return;
+    }
+
+    this.clearSuspendTimer();
     const token = ++this.startToken;
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -607,6 +675,11 @@ export class CabinAudioEngine {
     }
 
     if (this.disposed || token !== this.startToken) return;
+    if (!this.enabled || this.volume <= 0) {
+      this.applyGainTargets();
+      this.scheduleSuspend();
+      return;
+    }
 
     if (!this.running) {
       this.buildAmbienceGraph(ctx);
@@ -617,18 +690,29 @@ export class CabinAudioEngine {
   }
 
   stop(): void {
+    this.wantAmbience = false;
     this.startToken++;
+    this.clearSuspendTimer();
     this.teardownAmbienceGraph();
+    if (this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => {
+        // Ignore suspend errors
+      });
+    }
   }
 
   setEnabled(enabled: boolean): void {
-    this.enabled = Boolean(enabled);
-    this.applyGainTargets();
+    const next = Boolean(enabled);
+    if (this.enabled === next) return;
+    this.enabled = next;
+    this.syncPowerState();
   }
 
   setVolume(volume: number): void {
-    this.volume = clamp01(volume);
-    this.applyGainTargets();
+    const next = clamp01(volume);
+    if (this.volume === next) return;
+    this.volume = next;
+    this.syncPowerState();
   }
 
   setChimesEnabled(enabled: boolean): void {
@@ -651,7 +735,8 @@ export class CabinAudioEngine {
   }
 
   playSeatbeltChime(double = false): void {
-    if (this.disposed || !this.enabled || !this.chimesEnabled) return;
+    if (this.disposed || !this.enabled || !this.chimesEnabled || this.volume <= 0) return;
+    this.clearSuspendTimer();
     const ctx = this.ensureContext();
     if (!ctx || !this.chimeGain) return;
 
@@ -721,7 +806,9 @@ export class CabinAudioEngine {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.wantAmbience = false;
     this.startToken++;
+    this.clearSuspendTimer();
     this.teardownAmbienceGraph();
 
     try {

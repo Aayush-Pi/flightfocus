@@ -42,7 +42,9 @@ import {
 } from './types';
 import './App.css';
 
-const TIMER_TICK_MS = 500;
+const TIMER_TICK_CALM_MS = 1000;
+const TIMER_TICK_DYNAMIC_MS = 500;
+const DYNAMIC_PHASES = new Set<FlightPhase>(['TAXI', 'TAKEOFF_CLIMB', 'DESCENT', 'LANDING']);
 
 function computeElapsedMs(flight: ActiveFlightState, nowMs: number): number {
   if (flight.status === 'arrived') {
@@ -175,30 +177,73 @@ export function App() {
     engine.setChimesEnabled(settings.chimesEnabled);
   }, [settings.audioEnabled, settings.audioVolume, settings.chimesEnabled]);
 
-  // Drift-free timer: lightweight 500ms tick strictly while running + visibilitychange resync.
+  // Derived active flight entities and telemetry.
+  const activeContext = useMemo(() => {
+    if (!activeFlight) return null;
+    const { origin, destination, aircraft } = resolveFlightEntities(
+      activeFlight.plan.originIata,
+      activeFlight.plan.destinationIata,
+      activeFlight.plan.aircraftId,
+    );
+    const elapsedMs = computeElapsedMs(activeFlight, nowMs);
+    const telemetry = computeFlightTelemetry(
+      origin,
+      destination,
+      aircraft,
+      activeFlight.totalDurationMs,
+      elapsedMs,
+      nowMs,
+    );
+    return { origin, destination, aircraft, elapsedMs, telemetry };
+  }, [activeFlight, nowMs]);
+
+  const activePhase = activeContext?.telemetry.phase ?? null;
+  const timerTickMs =
+    settings.lastWindowMode === 'pure' || !activePhase || !DYNAMIC_PHASES.has(activePhase)
+      ? TIMER_TICK_CALM_MS
+      : TIMER_TICK_DYNAMIC_MS;
+
+  // Drift-free timer: 1000ms in CRUISE/BOARDING/Pure Mode, 500ms in dynamic phases + visibilitychange sync.
   useEffect(() => {
     if (!activeFlight || activeFlight.status !== 'running') {
       return;
     }
 
+    let intervalId: number | null = null;
     const tick = () => {
       setNowMs(Date.now());
     };
+    const startInterval = () => {
+      if (intervalId !== null || document.hidden) return;
+      intervalId = window.setInterval(tick, timerTickMs);
+    };
+    const stopInterval = () => {
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
 
-    tick();
-    const intervalId = window.setInterval(tick, TIMER_TICK_MS);
+    if (!document.hidden) {
+      tick();
+      startInterval();
+    }
+
     const onVisibilityChange = () => {
-      if (!document.hidden) {
+      if (document.hidden) {
+        stopInterval();
+      } else {
         tick();
+        startInterval();
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
-      window.clearInterval(intervalId);
+      stopInterval();
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [activeFlight?.startedAt, activeFlight?.pausedAccumulatedMs, activeFlight?.status]);
+  }, [activeFlight?.startedAt, activeFlight?.pausedAccumulatedMs, activeFlight?.status, timerTickMs]);
 
   // Screen WakeLock / optional Capacitor keep-awake while actively in flight and running.
   useEffect(() => {
@@ -227,25 +272,7 @@ export function App() {
     };
   }, [screen, activeFlight?.status]);
 
-  // Derived active flight entities and telemetry.
-  const activeContext = useMemo(() => {
-    if (!activeFlight) return null;
-    const { origin, destination, aircraft } = resolveFlightEntities(
-      activeFlight.plan.originIata,
-      activeFlight.plan.destinationIata,
-      activeFlight.plan.aircraftId,
-    );
-    const elapsedMs = computeElapsedMs(activeFlight, nowMs);
-    const telemetry = computeFlightTelemetry(
-      origin,
-      destination,
-      aircraft,
-      activeFlight.totalDurationMs,
-      elapsedMs,
-      nowMs,
-    );
-    return { origin, destination, aircraft, elapsedMs, telemetry };
-  }, [activeFlight, nowMs]);
+  // Derived active flight entities and telemetry (memoized above timer effect).
 
   // Automatically transition running flight to 'arrived' once duration completes.
   useEffect(() => {
@@ -371,12 +398,10 @@ export function App() {
       setNowMs(currentNow);
       setActiveFlight(next);
       void saveActiveFlight(next);
-      if (settingsRef.current.audioEnabled) {
-        const aircraft = getAircraftById(next.plan.aircraftId) ?? AIRCRAFT[0];
-        const engine = getAudioEngine();
-        engine.setAircraftProfile(aircraft.engineType);
-        void engine.start();
-      }
+      const aircraft = getAircraftById(next.plan.aircraftId) ?? AIRCRAFT[0];
+      const engine = getAudioEngine();
+      engine.setAircraftProfile(aircraft.engineType);
+      void engine.start();
     }
   }, [getAudioEngine]);
 

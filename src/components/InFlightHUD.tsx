@@ -271,17 +271,15 @@ export function InFlightHUD({
           <div class="hud-window-full-wrap">
             {renderWindow({ compact: false })}
             {!isPureMode && (
-              <div class="hud-pip-map" aria-label="Compact route map">
-                {renderMap({ compact: true })}
-                <button
-                  type="button"
-                  class="hud-pip-expand mono"
-                  onClick={() => setMapFull(true)}
-                  aria-label="Expand flight map"
-                >
-                  Expand Map
-                </button>
-              </div>
+              <button
+                type="button"
+                class="hud-open-map-pill mono"
+                onClick={() => setMapFull(true)}
+                aria-label="Open flight map"
+              >
+                <span class="hud-open-map-dot" aria-hidden="true" />
+                <span>Open Map</span>
+              </button>
             )}
           </div>
         )}

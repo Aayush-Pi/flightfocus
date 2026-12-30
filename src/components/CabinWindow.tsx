@@ -8,8 +8,24 @@ import type {
 } from '../types';
 import './CabinWindow.css';
 
-const FRAME_INTERVAL_MS = 1000 / 30; // Strict <= 30 FPS cap
-const MAX_DPR = 1.5; // Sharp rendering on Intel UHD Graphics without VRAM bloat
+const MAX_DPR = 1.25; // Sharp rendering on Intel UHD Graphics without VRAM bloat
+
+function getFrameIntervalMs(phase: FlightPhase): number {
+  if (phase === 'BOARDING' || phase === 'ARRIVED') return 1000 / 6; // 6 FPS (gentle beacon/strobe blink)
+  if (phase === 'CRUISE') return 1000 / 20; // 20 FPS (slowly drifting clouds)
+  return 1000 / 24; // 24 FPS (TAXI, TAKEOFF_CLIMB, DESCENT, LANDING)
+}
+
+interface OffscreenCache {
+  canvas: HTMLCanvasElement;
+  key: string;
+}
+
+function getLocalSolarHour(lon: number): number {
+  const now = new Date();
+  const utcHours = now.getUTCHours() + now.getUTCMinutes() / 60;
+  return (((utcHours + lon / 15) % 24) + 24) % 24;
+}
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -421,7 +437,7 @@ function blendPalettes(a: SkyPalette, b: SkyPalette, t: number): SkyPalette {
 
 function resolveSkyPalette(
   mode: TimeOfDayMode,
-  lon: number,
+  localHour: number,
   altitudeFt: number,
   isSupersonic?: boolean
 ): SkyPalette {
@@ -429,10 +445,6 @@ function resolveSkyPalette(
   if (mode !== 'auto') {
     base = SKY_PRESETS[mode];
   } else {
-    const now = new Date();
-    const utcHours = now.getUTCHours() + now.getUTCMinutes() / 60;
-    const localHour = (((utcHours + lon / 15) % 24) + 24) % 24;
-
     if (localHour >= 5 && localHour < 7) {
       base = blendPalettes(SKY_PRESETS.night, SKY_PRESETS.dawn, (localHour - 5) / 2);
     } else if (localHour >= 7 && localHour < 9) {
@@ -1454,14 +1466,12 @@ function drawEngineNacelle(
   ctx.restore();
 }
 
-function drawTurbopropNacelle(
+function drawTurbopropBody(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   scale: number,
   sky: SkyPalette,
-  timeSec: number,
-  rpmFrac: number,
   isDash8: boolean
 ): void {
   ctx.save();
@@ -1503,6 +1513,23 @@ function drawTurbopropNacelle(
   ctx.closePath();
   ctx.fillStyle = lerpColor(sky.wingDark, [18, 20, 24], 0.55);
   ctx.fill();
+
+  ctx.restore();
+}
+
+function drawTurbopropPropeller(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  sky: SkyPalette,
+  timeSec: number,
+  rpmFrac: number,
+  isDash8: boolean
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
 
   // Spinning 6-blade propeller blur disc (stops cleanly when paused or parked!)
   const discX = -32;
@@ -1554,22 +1581,57 @@ function drawTurbopropNacelle(
   ctx.restore();
 }
 
-function drawWing(
+function getWingNavPoint(
+  w: number,
+  h: number,
+  spec: WingSpec,
+  flexNorm: number
+): { navX: number; navY: number; flexLiftPx: number } {
+  const flexLiftPx = -flexNorm * spec.flexFactor * h * 0.032;
+  const tipX = w * spec.tipXFrac;
+  const tipY = h * spec.tipYFrac + flexLiftPx;
+
+  let navX = tipX + w * 0.01;
+  let navY = tipY + h * 0.008;
+
+  if (spec.winglet === 'sharklet') {
+    navX = tipX + w * 0.024;
+    navY = tipY + h * 0.004;
+  } else if (spec.winglet === 'split-scimitar') {
+    navX = tipX + w * 0.02;
+    navY = tipY + h * 0.008;
+  } else if (spec.winglet === 'fence') {
+    navX = tipX + w * 0.026;
+    navY = tipY + h * 0.012;
+  } else if (spec.winglet === 'blended') {
+    navX = tipX + w * 0.02;
+    navY = tipY + h * 0.005;
+  } else if (spec.winglet === 'straight') {
+    navX = tipX + w * 0.016;
+    navY = tipY + h * 0.018;
+  } else if (spec.winglet === 'raked') {
+    navX = tipX + w * 0.018;
+    navY = tipY - h * 0.004;
+  } else if (spec.winglet === 'delta') {
+    navX = tipX + w * 0.008;
+    navY = tipY + h * 0.006;
+  }
+
+  return { navX, navY, flexLiftPx };
+}
+
+function drawWingStatic(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
   aircraft: Aircraft,
   sky: SkyPalette,
-  vibY: number,
-  flexNorm: number, // 0 on ground -> 1 climb/cruise lift flex
-  timeSec: number,
-  rpmFrac: number
+  flexNorm: number // 0 on ground -> 1 climb/cruise lift flex
 ): void {
   const spec = getWingSpec(aircraft);
   const flexLiftPx = -flexNorm * spec.flexFactor * h * 0.032;
 
   ctx.save();
-  ctx.translate(0, vibY);
 
   const tipX = w * spec.tipXFrac;
   const tipY = h * spec.tipYFrac + flexLiftPx;
@@ -1738,24 +1800,20 @@ function drawWing(
   }
   ctx.globalAlpha = 1;
 
-  // High-wing turboprop nacelle + spinning 6-blade propeller drawn in front of wing edge
+  // High-wing turboprop static nacelle body drawn in front of wing edge
+  // (spinning propeller disc & spinner are composited dynamically per frame)
   if (spec.engineMode === 'turboprop') {
-    drawTurbopropNacelle(
+    drawTurbopropBody(
       ctx,
       w * 0.38,
       h * 0.505 + flexLiftPx * 0.3,
       minDim / spec.nacelleScaleDiv,
       sky,
-      timeSec,
-      rpmFrac,
       spec.turbopropStyle === 'dash8'
     );
   }
 
   // Distinct wingtip / winglet silhouettes across all 14 aircraft
-  let navX = tipX + w * 0.01;
-  let navY = tipY + h * 0.008;
-
   if (spec.winglet === 'sharklet') {
     // Tall swept A320neo / A321XLR sharklet
     ctx.beginPath();
@@ -1769,8 +1827,6 @@ function drawWing(
     ctx.strokeStyle = lerpColor(sky.edgeTint, sky.wingLight, 0.5);
     ctx.lineWidth = 0.95;
     ctx.stroke();
-    navX = tipX + w * 0.024;
-    navY = tipY + h * 0.004;
   } else if (spec.winglet === 'split-scimitar') {
     // Boeing 737 MAX 8 unmistakable dual-blade split-scimitar (upward + downward strakes!)
     // Upper swept scimitar blade
@@ -1812,8 +1868,6 @@ function drawWing(
     ctx.strokeStyle = lerpColor(sky.edgeTint, sky.wingLight, 0.45);
     ctx.lineWidth = 0.9;
     ctx.stroke();
-    navX = tipX + w * 0.02;
-    navY = tipY + h * 0.008;
   } else if (spec.winglet === 'fence') {
     // Airbus A380-800 iconic upper + lower triangular wingtip fence arrow
     ctx.beginPath();
@@ -1828,8 +1882,6 @@ function drawWing(
     ctx.strokeStyle = lerpColor(sky.edgeTint, sky.wingLight, 0.52);
     ctx.lineWidth = 1.0;
     ctx.stroke();
-    navX = tipX + w * 0.026;
-    navY = tipY + h * 0.012;
   } else if (spec.winglet === 'blended') {
     // Graceful curved blended scimitar winglet (A350-900 / G650ER / Citation Longitude)
     ctx.beginPath();
@@ -1857,16 +1909,12 @@ function drawWing(
     ctx.strokeStyle = lerpColor(sky.edgeTint, sky.wingLight, 0.55);
     ctx.lineWidth = 0.95;
     ctx.stroke();
-    navX = tipX + w * 0.02;
-    navY = tipY + h * 0.005;
   } else if (spec.winglet === 'straight') {
     // Classic clean rounded wingtip fairing (ATR 72-600 / Dash 8-400)
     ctx.beginPath();
     ctx.ellipse(tipX + w * 0.01, tipY + h * 0.02, w * 0.011, h * 0.022, -0.25, 0, Math.PI * 2);
     ctx.fillStyle = lerpColor(sky.wingDark, sky.wingMid, 0.4);
     ctx.fill();
-    navX = tipX + w * 0.016;
-    navY = tipY + h * 0.018;
   } else if (spec.winglet === 'raked') {
     // Sharp swept raked tip accent strip
     ctx.beginPath();
@@ -1876,8 +1924,6 @@ function drawWing(
     ctx.strokeStyle = lerpColor(sky.edgeTint, [255, 255, 255], 0.25);
     ctx.lineWidth = 1.1;
     ctx.stroke();
-    navX = tipX + w * 0.018;
-    navY = tipY - h * 0.004;
   } else if (spec.winglet === 'delta') {
     // Concorde slim wingtip pod
     ctx.beginPath();
@@ -1887,20 +1933,47 @@ function drawWing(
     ctx.closePath();
     ctx.fillStyle = rgbStr(sky.wingDark);
     ctx.fill();
-    navX = tipX + w * 0.008;
-    navY = tipY + h * 0.006;
+  }
+
+  ctx.restore();
+}
+
+function drawWingDynamicOverlays(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  aircraft: Aircraft,
+  sky: SkyPalette,
+  vibOffsetY: number,
+  flexNorm: number,
+  timeSec: number,
+  rpmFrac: number
+): void {
+  const spec = getWingSpec(aircraft);
+  const { navX, navY, flexLiftPx } = getWingNavPoint(w, h, spec, flexNorm);
+
+  if (spec.engineMode === 'turboprop') {
+    const minDim = Math.min(w, h);
+    drawTurbopropPropeller(
+      ctx,
+      w * 0.38,
+      h * 0.505 + flexLiftPx * 0.3 + vibOffsetY,
+      minDim / spec.nacelleScaleDiv,
+      sky,
+      timeSec,
+      rpmFrac,
+      spec.turbopropStyle === 'dash8'
+    );
   }
 
   // Port navigation light (aviation red) + periodic crisp white strobe flash
   const nightBoost = clamp(sky.starAlpha * 0.7 + 0.3, 0.3, 1);
-  drawLightDot(ctx, navX, navY, 1.9, [217, 83, 79], 0.78 * nightBoost, 2.2);
+  drawLightDot(ctx, navX, navY + vibOffsetY, 1.9, [217, 83, 79], 0.78 * nightBoost, 2.2);
 
   const strobeCycle = timeSec % 2.4;
   if (strobeCycle < 0.08 || (strobeCycle > 0.16 && strobeCycle < 0.22)) {
-    drawLightDot(ctx, navX + 1.5, navY, 2.4, [234, 236, 239], 0.85 * nightBoost, 2.4);
+    drawLightDot(ctx, navX + 1.5, navY + vibOffsetY, 2.4, [234, 236, 239], 0.85 * nightBoost, 2.4);
   }
-
-  ctx.restore();
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1922,6 +1995,8 @@ export function CabinWindow({
 }: CabinWindowProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const skyCacheRef = useRef<OffscreenCache | null>(null);
+  const wingCacheRef = useRef<OffscreenCache | null>(null);
   const sizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
   const rafRef = useRef<number | null>(null);
   const lastDrawRef = useRef<number>(0);
@@ -2008,9 +2083,12 @@ export function CabinWindow({
 
     const p = propsRef.current;
     const tel: FlightTelemetry = p.telemetry;
+    const localHour = p.timeOfDay === 'auto' ? getLocalSolarHour(tel.position.lon) : 0;
+    const solarBucket = p.timeOfDay === 'auto' ? Math.round(localHour / 0.05) : 0;
+    const altBucket = Math.round(tel.altitudeFt / 500);
     const sky = resolveSkyPalette(
       p.timeOfDay,
-      tel.position.lon,
+      localHour,
       tel.altitudeFt,
       p.aircraft.isSupersonic
     );
@@ -2054,15 +2132,95 @@ export function CabinWindow({
         pitchTiltRad = lerp(0.022, 0, settle);
       }
     }
-    const horizonY = h * horizonFrac;
+    const horizonY = Math.round(h * horizonFrac);
 
-    // 1. Atmospheric sky gradient
-    const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY + h * 0.05);
-    skyGrad.addColorStop(0, rgbStr(sky.zenith));
-    skyGrad.addColorStop(0.58, rgbStr(sky.mid));
-    skyGrad.addColorStop(1, rgbStr(sky.horizon));
-    ctx.fillStyle = skyGrad;
-    ctx.fillRect(0, 0, w, h);
+    // 1. Cached static sky gradient + sun/moon + stratosphere + horizon limb
+    const skyCacheKey = `${tw}x${th}|h${horizonY}|${p.timeOfDay}|s${solarBucket}|a${altBucket}|${p.aircraft.isSupersonic ? 1 : 0}`;
+    let skyCache = skyCacheRef.current;
+    if (!skyCache || skyCache.key !== skyCacheKey) {
+      const off = skyCache?.canvas ?? document.createElement('canvas');
+      if (off.width !== tw || off.height !== th) {
+        off.width = tw;
+        off.height = th;
+      }
+      const sctx = off.getContext('2d');
+      if (sctx) {
+        sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        sctx.clearRect(0, 0, w, h);
+
+        // Atmospheric sky gradient
+        const skyGrad = sctx.createLinearGradient(0, 0, 0, horizonY + h * 0.05);
+        skyGrad.addColorStop(0, rgbStr(sky.zenith));
+        skyGrad.addColorStop(0.58, rgbStr(sky.mid));
+        skyGrad.addColorStop(1, rgbStr(sky.horizon));
+        sctx.fillStyle = skyGrad;
+        sctx.fillRect(0, 0, w, h);
+
+        // Subtle realistic sun or crescent moon disk
+        if (sky.sunAlpha > 0.04) {
+          const sunX = w * 0.62;
+          const sunY = horizonY + h * sky.sunY;
+          const haloR = Math.min(w, h) * 0.34;
+          const halo = sctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, haloR);
+          halo.addColorStop(0, rgbStr(sky.sunColor, sky.sunAlpha * 0.62));
+          halo.addColorStop(0.22, rgbStr(sky.sunColor, sky.sunAlpha * 0.2));
+          halo.addColorStop(1, 'rgba(245,197,66,0)');
+          sctx.fillStyle = halo;
+          sctx.beginPath();
+          sctx.arc(sunX, sunY, haloR, 0, Math.PI * 2);
+          sctx.fill();
+
+          sctx.beginPath();
+          sctx.arc(sunX, sunY, Math.max(6, Math.min(w, h) * 0.028), 0, Math.PI * 2);
+          sctx.fillStyle = rgbStr(sky.sunColor, sky.sunAlpha);
+          sctx.fill();
+        }
+
+        if (sky.moonAlpha > 0.04) {
+          const moonX = w * 0.72;
+          const moonY = h * 0.21;
+          const mr = Math.max(6, Math.min(w, h) * 0.026);
+          sctx.beginPath();
+          sctx.arc(moonX, moonY, mr, 0, Math.PI * 2);
+          sctx.fillStyle = rgbStr([216, 222, 232], sky.moonAlpha);
+          sctx.fill();
+          sctx.beginPath();
+          sctx.arc(moonX - mr * 0.36, moonY - mr * 0.14, mr * 0.88, 0, Math.PI * 2);
+          sctx.fillStyle = lerpColor(sky.zenith, sky.mid, 0.25);
+          sctx.fill();
+        }
+
+        // Lower earth / horizon wash (matte aviation tone, NO city-light grids!)
+        const curvatureDrop = altFrac * h * 0.026;
+        const groundGrad = sctx.createLinearGradient(0, horizonY - curvatureDrop, 0, h);
+        groundGrad.addColorStop(0, lerpColor(sky.horizon, sky.ground, 0.56));
+        groundGrad.addColorStop(0.28, lerpColor(sky.ground, sky.cloudBase, 0.18));
+        groundGrad.addColorStop(1, lerpColor(sky.ground, [8, 10, 14], 0.38));
+
+        sctx.beginPath();
+        sctx.moveTo(0, h);
+        sctx.lineTo(0, horizonY + curvatureDrop);
+        sctx.quadraticCurveTo(w * 0.5, horizonY - curvatureDrop, w, horizonY + curvatureDrop);
+        sctx.lineTo(w, h);
+        sctx.closePath();
+        sctx.fillStyle = groundGrad;
+        sctx.fill();
+
+        // Crisp horizon atmospheric haze limb
+        sctx.beginPath();
+        sctx.moveTo(0, horizonY + curvatureDrop);
+        sctx.quadraticCurveTo(w * 0.5, horizonY - curvatureDrop, w, horizonY + curvatureDrop);
+        sctx.strokeStyle = lerpColor(sky.horizon, sky.edgeTint, 0.35);
+        sctx.globalAlpha = 0.34;
+        sctx.lineWidth = 1.5;
+        sctx.stroke();
+        sctx.globalAlpha = 1;
+      }
+      skyCache = { canvas: off, key: skyCacheKey };
+      skyCacheRef.current = skyCache;
+    }
+
+    ctx.drawImage(skyCache.canvas, 0, 0, w, h);
 
     // 2. Twinkling stars (night / twilight / high altitude)
     if (sky.starAlpha > 0.02) {
@@ -2078,66 +2236,6 @@ export function CabinWindow({
         ctx.fillRect(sx, sy, s.r, s.r);
       }
     }
-
-    // 3. Subtle realistic sun or crescent moon disk
-    if (sky.sunAlpha > 0.04) {
-      const sunX = w * 0.62;
-      const sunY = horizonY + h * sky.sunY;
-      const haloR = Math.min(w, h) * 0.34;
-      const halo = ctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, haloR);
-      halo.addColorStop(0, rgbStr(sky.sunColor, sky.sunAlpha * 0.62));
-      halo.addColorStop(0.22, rgbStr(sky.sunColor, sky.sunAlpha * 0.2));
-      halo.addColorStop(1, 'rgba(245,197,66,0)');
-      ctx.fillStyle = halo;
-      ctx.beginPath();
-      ctx.arc(sunX, sunY, haloR, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.arc(sunX, sunY, Math.max(6, Math.min(w, h) * 0.028), 0, Math.PI * 2);
-      ctx.fillStyle = rgbStr(sky.sunColor, sky.sunAlpha);
-      ctx.fill();
-    }
-
-    if (sky.moonAlpha > 0.04) {
-      const moonX = w * 0.72;
-      const moonY = h * 0.21;
-      const mr = Math.max(6, Math.min(w, h) * 0.026);
-      ctx.beginPath();
-      ctx.arc(moonX, moonY, mr, 0, Math.PI * 2);
-      ctx.fillStyle = rgbStr([216, 222, 232], sky.moonAlpha);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(moonX - mr * 0.36, moonY - mr * 0.14, mr * 0.88, 0, Math.PI * 2);
-      ctx.fillStyle = lerpColor(sky.zenith, sky.mid, 0.25);
-      ctx.fill();
-    }
-
-    // 4. Lower earth / horizon wash (matte aviation tone, NO city-light grids!)
-    const curvatureDrop = altFrac * h * 0.026;
-    const groundGrad = ctx.createLinearGradient(0, horizonY - curvatureDrop, 0, h);
-    groundGrad.addColorStop(0, lerpColor(sky.horizon, sky.ground, 0.56));
-    groundGrad.addColorStop(0.28, lerpColor(sky.ground, sky.cloudBase, 0.18));
-    groundGrad.addColorStop(1, lerpColor(sky.ground, [8, 10, 14], 0.38));
-
-    ctx.beginPath();
-    ctx.moveTo(0, h);
-    ctx.lineTo(0, horizonY + curvatureDrop);
-    ctx.quadraticCurveTo(w * 0.5, horizonY - curvatureDrop, w, horizonY + curvatureDrop);
-    ctx.lineTo(w, h);
-    ctx.closePath();
-    ctx.fillStyle = groundGrad;
-    ctx.fill();
-
-    // Crisp horizon atmospheric haze limb
-    ctx.beginPath();
-    ctx.moveTo(0, horizonY + curvatureDrop);
-    ctx.quadraticCurveTo(w * 0.5, horizonY - curvatureDrop, w, horizonY + curvatureDrop);
-    ctx.strokeStyle = lerpColor(sky.horizon, sky.edgeTint, 0.35);
-    ctx.globalAlpha = 0.34;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.globalAlpha = 1;
 
     // 5. Phase-accurate layered parallax clouds behind airport during ground / above below during cruise
     const isGroundAirportVisible =
@@ -2328,8 +2426,40 @@ export function CabinWindow({
         vibAmp > 0
           ? Math.sin(simTimeSec * 12.5) * vibAmp * 0.42 + Math.sin(simTimeSec * 2.2) * vibAmp * 0.82
           : 0;
+      const vibOffsetY = Math.round(vibY);
+      const flexQuantized = Math.round(flexNorm * 25) / 25;
+      const wingAltBucket = Math.round(tel.altitudeFt / 1000);
+      const wingCacheKey = `${tw}x${th}|${p.aircraft.id}|f${flexQuantized}|${p.timeOfDay}|s${solarBucket}|a${wingAltBucket}|${p.aircraft.isSupersonic ? 1 : 0}`;
 
-      drawWing(ctx, w, h, p.aircraft, sky, vibY, flexNorm, simTimeSec, rpmFrac);
+      let wingCache = wingCacheRef.current;
+      if (!wingCache || wingCache.key !== wingCacheKey) {
+        const off = wingCache?.canvas ?? document.createElement('canvas');
+        if (off.width !== tw || off.height !== th) {
+          off.width = tw;
+          off.height = th;
+        }
+        const wctx = off.getContext('2d');
+        if (wctx) {
+          wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          wctx.clearRect(0, 0, w, h);
+          drawWingStatic(wctx, w, h, p.aircraft, sky, flexQuantized);
+        }
+        wingCache = { canvas: off, key: wingCacheKey };
+        wingCacheRef.current = wingCache;
+      }
+
+      ctx.drawImage(wingCache.canvas, 0, vibOffsetY, w, h);
+      drawWingDynamicOverlays(
+        ctx,
+        w,
+        h,
+        p.aircraft,
+        sky,
+        vibOffsetY,
+        flexQuantized,
+        simTimeSec,
+        rpmFrac
+      );
     }
   }
 
@@ -2359,12 +2489,13 @@ export function CabinWindow({
       rafRef.current = null;
       if (!shouldAnimate()) return;
 
+      const p = propsRef.current;
+      const intervalMs = getFrameIntervalMs(p.telemetry.phase);
       const elapsed = now - lastDrawRef.current;
-      if (elapsed >= FRAME_INTERVAL_MS || lastDrawRef.current === 0) {
-        const dtSec = Math.min((now - lastTickRef.current) / 1000, 0.12);
+      if (elapsed >= intervalMs || lastDrawRef.current === 0) {
+        const dtSec = Math.min((now - lastTickRef.current) / 1000, 0.25);
         lastTickRef.current = now;
         animTimeRef.current += dtSec;
-        const p = propsRef.current;
         scrollDistRef.current += dtSec * computeScrollSpeed(p.telemetry, p.paused);
         lastDrawRef.current = now;
         drawScene(animTimeRef.current);
@@ -2376,10 +2507,12 @@ export function CabinWindow({
     rafRef.current = requestAnimationFrame(loop);
   }
 
-  // Lifecycle: ResizeObserver, visibilitychange, and 30 FPS RAF loop
+  // Lifecycle: ResizeObserver, visibilitychange, and adaptive FPS RAF loop
   useEffect(() => {
     if (viewMode === 'pure') {
       stopLoop();
+      skyCacheRef.current = null;
+      wingCacheRef.current = null;
       return;
     }
 
@@ -2425,6 +2558,14 @@ export function CabinWindow({
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [viewMode, paused, isFullyShaded]);
+
+  // Release offscreen caches on unmount.
+  useEffect(() => {
+    return () => {
+      skyCacheRef.current = null;
+      wingCacheRef.current = null;
+    };
+  }, []);
 
   // Immediate crisp redraw when visual props change while paused
   useEffect(() => {

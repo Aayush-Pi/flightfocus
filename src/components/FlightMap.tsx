@@ -35,10 +35,26 @@ if (typeof window !== 'undefined') {
   setWorkerUrl(maplibreWorkerUrl);
 }
 
-const UPDATE_THROTTLE_MS = 65; // ~15 Hz cap for gentle CPU/GPU usage
+const ROUTE_GEOJSON_THROTTLE_MS = 2000; // 0.5 Hz cap for WebGL GeoJSON setData()
+const MARKER_CRUISE_MS = 250; // 4 Hz cap during CRUISE
+const MARKER_DYNAMIC_MS = 100; // 10 Hz cap during TAXI/TAKEOFF_CLIMB/DESCENT/LANDING
+const CAMERA_EASE_INTERVAL_MS = 4000; // >= 4s between follow camera eases
+const CAMERA_EASE_DURATION_MS = 900;
+const CAMERA_DRIFT_FRAC = 0.1; // > 10% viewport width/height drift triggers re-center ease
+const CAMERA_ZOOM_DELTA_THRESHOLD = 0.35;
 const HUB_VISIBLE_MAX_ZOOM = 6.0;
 const DEPARTURE_PHASES = new Set<FlightPhase>(['BOARDING', 'TAXI', 'TAKEOFF_CLIMB']);
 const ARRIVAL_PHASES = new Set<FlightPhase>(['DESCENT', 'LANDING']);
+
+function isRunwayPhase(phase: FlightPhase): boolean {
+  return DEPARTURE_PHASES.has(phase) || ARRIVAL_PHASES.has(phase) || phase === 'ARRIVED';
+}
+
+function getMarkerIntervalMs(phase: FlightPhase): number {
+  if (phase === 'BOARDING' || phase === 'ARRIVED') return Infinity; // 0 Hz when stationary
+  if (phase === 'CRUISE') return MARKER_CRUISE_MS;
+  return MARKER_DYNAMIC_MS;
+}
 
 const STYLE_OPTIONS: ReadonlyArray<{ id: MapStyleId; label: string }> = [
   { id: 'dark', label: 'DARK' },
@@ -170,8 +186,12 @@ function polishBaseStyle(map: MapLibreMap, styleId: MapStyleId): void {
     const id = layer.id.toLowerCase();
     const srcLayer = String((layer as { 'source-layer'?: string })['source-layer'] ?? '').toLowerCase();
 
-    // Disable heavy 3D building extrusions on low-end GPUs
-    if (layer.type === 'fill-extrusion') {
+    // Disable heavy 3D building extrusions and building footprints on low-end GPUs
+    if (
+      layer.type === 'fill-extrusion' ||
+      id.includes('building') ||
+      srcLayer === 'building'
+    ) {
       try {
         map.setLayoutProperty(layer.id, 'visibility', 'none');
       } catch {
@@ -180,8 +200,34 @@ function polishBaseStyle(map: MapLibreMap, styleId: MapStyleId): void {
       continue;
     }
 
-    // Hide noisy POI / shop / transit icons / park labels for clean FocusFlight aesthetic
-    const isNoise =
+    // Hide heavy symbol-collision & vector detail layers on OpenFreeMap styles:
+    // POIs, shop/amenity/transit/housenumber, road/highway/motorway/path/rail/aeroway-minor labels,
+    // park labels, and minor place/village/suburb/hamlet/neighbourhood labels.
+    // Keep country borders, coastlines, water, land, and major city/country labels.
+    const isMajorPlace =
+      id.includes('country') ||
+      id.includes('continent') ||
+      id.includes('capital') ||
+      id.includes('city') ||
+      id.includes('state');
+
+    const isMinorPlace =
+      !isMajorPlace &&
+      (id.includes('village') ||
+        id.includes('suburb') ||
+        id.includes('hamlet') ||
+        id.includes('neighbourhood') ||
+        id.includes('neighborhood') ||
+        id.includes('locality') ||
+        id.includes('quarter') ||
+        id.includes('isolated') ||
+        id.includes('island') ||
+        id.includes('town-minor') ||
+        id.includes('place-other') ||
+        id.includes('place_other') ||
+        id.includes('place-minor'));
+
+    const isNoiseSymbol =
       id.includes('poi') ||
       id.includes('shop') ||
       id.includes('amenity') ||
@@ -190,10 +236,60 @@ function polishBaseStyle(map: MapLibreMap, styleId: MapStyleId): void {
       id.includes('building-number') ||
       id.includes('park-label') ||
       id.includes('park_label') ||
+      id.includes('water-name') ||
+      id.includes('water_name') ||
+      id.includes('waterway-label') ||
+      id.includes('waterway_label') ||
+      id.includes('mountain-peak') ||
+      id.includes('mountain_peak') ||
+      id.includes('road-label') ||
+      id.includes('road_label') ||
+      id.includes('road-name') ||
+      id.includes('road_name') ||
+      id.includes('road-shield') ||
+      id.includes('road_shield') ||
+      id.includes('highway-name') ||
+      id.includes('highway_name') ||
+      id.includes('highway-shield') ||
+      id.includes('highway_shield') ||
+      id.includes('motorway-name') ||
+      id.includes('motorway_name') ||
+      id.includes('path-label') ||
+      id.includes('rail-label') ||
+      id.includes('aeroway-label') ||
+      id.includes('aeroway_label') ||
+      id.includes('airport-label') ||
       srcLayer === 'poi' ||
-      srcLayer === 'housenumber';
+      srcLayer === 'housenumber' ||
+      srcLayer === 'transportation_name' ||
+      srcLayer === 'mountain_peak' ||
+      srcLayer === 'water_name' ||
+      isMinorPlace;
 
-    if (isNoise && (layer.type === 'symbol' || layer.type === 'circle')) {
+    if (isNoiseSymbol && (layer.type === 'symbol' || layer.type === 'circle')) {
+      try {
+        map.setLayoutProperty(layer.id, 'visibility', 'none');
+      } catch {
+        // Ignore
+      }
+      continue;
+    }
+
+    // Hide minor vector roads/paths/rails/aeroway-minor lines to slash tile vertex work
+    const isMinorVectorLine =
+      layer.type === 'line' &&
+      (id.includes('path') ||
+        id.includes('rail') ||
+        id.includes('track') ||
+        id.includes('footway') ||
+        id.includes('cycleway') ||
+        id.includes('service') ||
+        id.includes('minor') ||
+        id.includes('aeroway-taxiway') ||
+        id.includes('aeroway_taxiway') ||
+        (srcLayer === 'aeroway' && !id.includes('runway')));
+
+    if (isMinorVectorLine) {
       try {
         map.setLayoutProperty(layer.id, 'visibility', 'none');
       } catch {
@@ -593,8 +689,15 @@ export function FlightMap({
   const endpointMarkersRef = useRef<Map<string, Marker>>(new Map());
   const hubMarkersRef = useRef<Map<string, Marker>>(new Map());
 
-  const lastUpdateMsRef = useRef(0);
-  const pendingTimerRef = useRef<number | null>(null);
+  const lastRouteDataMsRef = useRef(0);
+  const lastMarkerUpdateMsRef = useRef(0);
+  const lastCameraEaseMsRef = useRef(0);
+  const lastCameraZoomRef = useRef<number | null>(null);
+  const lastCameraPitchRef = useRef<number | null>(null);
+  const lastMarkersRouteKeyRef = useRef('');
+  const lastPhaseRef = useRef<FlightPhase | null>(null);
+  const pendingRouteTimerRef = useRef<number | null>(null);
+  const pendingMarkerTimerRef = useRef<number | null>(null);
   const hasFittedStaticRef = useRef(false);
   const followRef = useRef(true);
   const initialCameraAppliedRef = useRef(false);
@@ -663,137 +766,47 @@ export function FlightMap({
     aircraftIdRef.current = null;
   }
 
-  function applySceneData(map: MapLibreMap, forceCamera = false): void {
-    if (!styleReadyRef.current || document.hidden) return;
+  function clearScheduledTimers(): void {
+    if (pendingRouteTimerRef.current !== null) {
+      window.clearTimeout(pendingRouteTimerRef.current);
+      pendingRouteTimerRef.current = null;
+    }
+    if (pendingMarkerTimerRef.current !== null) {
+      window.clearTimeout(pendingMarkerTimerRef.current);
+      pendingMarkerTimerRef.current = null;
+    }
+  }
+
+  function applyHistoryScene(map: MapLibreMap, forceCamera: boolean): void {
     const p = propsRef.current;
+    if (!p.historyRoutes) return;
 
-    ensureCustomSourcesAndLayers(map, p.compact);
+    const historyGeo = buildHistoryRoutesGeoJson(p.historyRoutes);
+    setGeoJsonData(map, SRC_HISTORY_ROUTES, {
+      type: 'FeatureCollection',
+      features: historyGeo.features,
+    });
+    setGeoJsonData(map, SRC_HISTORY_AIRPORTS, historyGeo.airports);
+    setGeoJsonData(map, SRC_COMPLETED, EMPTY_FEATURE_COLLECTION);
+    setGeoJsonData(map, SRC_REMAINING, EMPTY_FEATURE_COLLECTION);
+    setGeoJsonData(map, SRC_RUNWAYS, EMPTY_FEATURE_COLLECTION);
 
-    const hasActiveRoute = Boolean(p.origin && p.destination);
-    const hasHistory = Boolean(p.historyRoutes && p.historyRoutes.length > 0 && !hasActiveRoute);
+    clearMarkerMap(endpointMarkersRef.current);
+    removeAircraftMarker();
+    lastMarkersRouteKeyRef.current = 'history';
 
-    // 1. Update History Routes mode (FlightLog)
-    if (hasHistory && p.historyRoutes) {
-      const historyGeo = buildHistoryRoutesGeoJson(p.historyRoutes);
-      setGeoJsonData(map, SRC_HISTORY_ROUTES, {
-        type: 'FeatureCollection',
-        features: historyGeo.features,
-      });
-      setGeoJsonData(map, SRC_HISTORY_AIRPORTS, historyGeo.airports);
-      setGeoJsonData(map, SRC_COMPLETED, EMPTY_FEATURE_COLLECTION);
-      setGeoJsonData(map, SRC_REMAINING, EMPTY_FEATURE_COLLECTION);
-      setGeoJsonData(map, SRC_RUNWAYS, EMPTY_FEATURE_COLLECTION);
-
-      clearMarkerMap(endpointMarkersRef.current);
-      removeAircraftMarker();
-
-      // Build muted visited airport mini badges (non-compact, capped to avoid clutter)
-      const desiredHubs = new Set<string>();
-      if (!p.compact) {
-        const capped = historyGeo.airports.features.slice(0, 24);
-        for (const f of capped) {
-          const code = f.properties.iata;
-          desiredHubs.add(code);
-          if (!hubMarkersRef.current.has(code)) {
-            const el = createHubMarkerEl(code, true);
-            const marker = new Marker({
-              element: el,
-              anchor: 'bottom',
-              offset: [0, -5],
-              opacityWhenCovered: '0',
-            })
-              .setLngLat(f.geometry.coordinates)
-              .addTo(map);
-            hubMarkersRef.current.set(code, marker);
-          }
-        }
-      }
-      for (const [key, marker] of hubMarkersRef.current.entries()) {
-        if (!desiredHubs.has(key)) {
-          marker.remove();
-          hubMarkersRef.current.delete(key);
-        }
-      }
-      syncHubVisibility(map);
-
-      if (!hasFittedStaticRef.current || forceCamera) {
-        const pts = historyGeo.airports.features.map((f) => f.geometry.coordinates);
-        fitStaticPoints(map, pts, p.compact);
-        hasFittedStaticRef.current = true;
-      }
-      return;
-    }
-
-    // 2. Active route mode (or empty globe)
-    setGeoJsonData(map, SRC_HISTORY_ROUTES, EMPTY_FEATURE_COLLECTION);
-    setGeoJsonData(map, SRC_HISTORY_AIRPORTS, EMPTY_FEATURE_COLLECTION);
-
-    if (!p.origin || !p.destination) {
-      setGeoJsonData(map, SRC_COMPLETED, EMPTY_FEATURE_COLLECTION);
-      setGeoJsonData(map, SRC_REMAINING, EMPTY_FEATURE_COLLECTION);
-      setGeoJsonData(map, SRC_RUNWAYS, EMPTY_FEATURE_COLLECTION);
-      clearMarkerMap(endpointMarkersRef.current);
-      clearMarkerMap(hubMarkersRef.current);
-      removeAircraftMarker();
-      if (!hasFittedStaticRef.current) {
-        map.jumpTo({ center: [20, 20], zoom: p.compact ? 1.0 : 1.5, pitch: 0, bearing: 0 });
-        hasFittedStaticRef.current = true;
-      }
-      return;
-    }
-
-    const progress = p.telemetry
-      ? p.telemetry.distanceTotalKm > 0
-        ? clamp(p.telemetry.distanceCoveredKm / p.telemetry.distanceTotalKm, 0, 1)
-        : clamp(p.telemetry.progress, 0, 1)
-      : 0;
-    const routeGeo = buildFlightRouteGeoJson(p.origin, p.destination, progress, p.airports);
-
-    setGeoJsonData(map, SRC_COMPLETED, routeGeo.completed);
-    setGeoJsonData(map, SRC_REMAINING, routeGeo.remaining);
-    if (p.telemetry) {
-      setGeoJsonData(map, SRC_RUNWAYS, buildRunwayFeatures(p.origin, p.destination, p.telemetry.phase));
-    } else {
-      setGeoJsonData(map, SRC_RUNWAYS, EMPTY_FEATURE_COLLECTION);
-    }
-
-    // Active origin & destination IATA badges
-    const desiredEndpoints = new Map<string, Airport>([
-      [`origin:${p.origin.iata}`, p.origin],
-      [`dest:${p.destination.iata}`, p.destination],
-    ]);
-    for (const [key, marker] of endpointMarkersRef.current.entries()) {
-      if (!desiredEndpoints.has(key)) {
-        marker.remove();
-        endpointMarkersRef.current.delete(key);
-      }
-    }
-    for (const [key, ap] of desiredEndpoints.entries()) {
-      if (!endpointMarkersRef.current.has(key)) {
-        const el = createActiveAirportMarkerEl(ap.iata, p.compact);
-        const marker = new Marker({
-          element: el,
-          anchor: 'center',
-          opacityWhenCovered: '0',
-        })
-          .setLngLat([ap.lon, ap.lat])
-          .addTo(map);
-        endpointMarkersRef.current.set(key, marker);
-      }
-    }
-
-    // Subtle muted hub IATA markers when zoomed out (supplied by buildFlightRouteGeoJson)
     const desiredHubs = new Set<string>();
     if (!p.compact) {
-      for (const f of routeGeo.airports.features) {
-        if (f.properties.role !== 'hub') continue;
+      const capped = historyGeo.airports.features.slice(0, 24);
+      for (const f of capped) {
         const code = f.properties.iata;
         desiredHubs.add(code);
         if (!hubMarkersRef.current.has(code)) {
-          const el = createHubMarkerEl(code, false);
+          const el = createHubMarkerEl(code, true);
           const marker = new Marker({
             element: el,
-            anchor: 'center',
+            anchor: 'bottom',
+            offset: [0, -5],
             opacityWhenCovered: '0',
           })
             .setLngLat(f.geometry.coordinates)
@@ -810,76 +823,143 @@ export function FlightMap({
     }
     syncHubVisibility(map);
 
-    // 3. Aircraft marker & live transponder updates
+    if (!hasFittedStaticRef.current || forceCamera) {
+      const pts = historyGeo.airports.features.map((f) => f.geometry.coordinates);
+      fitStaticPoints(map, pts, p.compact);
+      hasFittedStaticRef.current = true;
+    }
+  }
+
+  function applyRouteGeoJsonAndAirports(map: MapLibreMap): void {
+    const p = propsRef.current;
+    if (!p.origin || !p.destination) return;
+
+    const progress = p.telemetry
+      ? p.telemetry.distanceTotalKm > 0
+        ? clamp(p.telemetry.distanceCoveredKm / p.telemetry.distanceTotalKm, 0, 1)
+        : clamp(p.telemetry.progress, 0, 1)
+      : 0;
+    const routeGeo = buildFlightRouteGeoJson(p.origin, p.destination, progress, p.airports);
+
+    setGeoJsonData(map, SRC_HISTORY_ROUTES, EMPTY_FEATURE_COLLECTION);
+    setGeoJsonData(map, SRC_HISTORY_AIRPORTS, EMPTY_FEATURE_COLLECTION);
+    setGeoJsonData(map, SRC_COMPLETED, routeGeo.completed);
+    setGeoJsonData(map, SRC_REMAINING, routeGeo.remaining);
     if (p.telemetry) {
-      const nextAcId = p.aircraft?.id ?? '__default__';
-      if (!aircraftMarkerRef.current || aircraftIdRef.current !== nextAcId) {
-        removeAircraftMarker();
-        const handle = p.aircraft
-          ? createAircraftMarkerDom(p.aircraft)
-          : createFallbackAircraftMarkerHandle();
-        handle.element.setAttribute('aria-label', `${p.aircraft?.name ?? 'Aircraft'} transponder`);
-        handle.element.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          if (propsRef.current.compact) return;
-          setTransponderOpen((prev) => !prev);
-        });
-        const marker = new Marker({
-          element: handle.element,
-          anchor: 'center',
-          rotationAlignment: 'map',
-          pitchAlignment: 'map',
-          opacityWhenCovered: '0',
-          subpixelPositioning: true,
-        })
-          .setLngLat([p.telemetry.position.lon, p.telemetry.position.lat])
-          .setRotation(p.telemetry.headingDeg)
-          .addTo(map);
+      setGeoJsonData(map, SRC_RUNWAYS, buildRunwayFeatures(p.origin, p.destination, p.telemetry.phase));
+    } else {
+      setGeoJsonData(map, SRC_RUNWAYS, EMPTY_FEATURE_COLLECTION);
+    }
 
-        aircraftHandleRef.current = handle;
-        aircraftMarkerRef.current = marker;
-        aircraftIdRef.current = nextAcId;
-      } else {
-        aircraftMarkerRef.current.setLngLat([p.telemetry.position.lon, p.telemetry.position.lat]);
-        aircraftMarkerRef.current.setRotation(p.telemetry.headingDeg);
-      }
+    const markersKey = `${p.origin.iata}:${p.destination.iata}:${p.compact ? 'c' : 'f'}:${p.airports.length}`;
+    if (lastMarkersRouteKeyRef.current !== markersKey) {
+      lastMarkersRouteKeyRef.current = markersKey;
 
-      aircraftHandleRef.current?.update({
-        headingDeg: p.telemetry.headingDeg,
-        altitudeFt: p.telemetry.altitudeFt,
-        groundSpeedKts: p.telemetry.groundSpeedKts,
-        phase: p.telemetry.phase,
-      });
-
-      // 4. Camera follow mode
-      if (followRef.current || forceCamera) {
-        const targetZoom = computeDynamicFollowZoom(
-          p.telemetry.phase,
-          p.telemetry.altitudeFt,
-          p.telemetry.distanceTotalKm || haversineDistanceKm(p.origin, p.destination),
-          p.compact,
-        );
-        const targetPitch = p.mode === 'globe' && !p.compact ? 38 : 0;
-        const camOptions = {
-          center: [p.telemetry.position.lon, p.telemetry.position.lat] as [number, number],
-          zoom: targetZoom,
-          pitch: targetPitch,
-          bearing: 0,
-        };
-
-        if (!initialCameraAppliedRef.current) {
-          map.jumpTo(camOptions);
-          initialCameraAppliedRef.current = true;
-        } else {
-          map.easeTo({
-            ...camOptions,
-            duration: forceCamera ? 650 : 420,
-            essential: true,
-          });
+      const desiredEndpoints = new Map<string, Airport>([
+        [`origin:${p.origin.iata}`, p.origin],
+        [`dest:${p.destination.iata}`, p.destination],
+      ]);
+      for (const [key, marker] of endpointMarkersRef.current.entries()) {
+        if (!desiredEndpoints.has(key)) {
+          marker.remove();
+          endpointMarkersRef.current.delete(key);
         }
       }
-    } else {
+      for (const [key, ap] of desiredEndpoints.entries()) {
+        if (!endpointMarkersRef.current.has(key)) {
+          const el = createActiveAirportMarkerEl(ap.iata, p.compact);
+          const marker = new Marker({
+            element: el,
+            anchor: 'center',
+            opacityWhenCovered: '0',
+          })
+            .setLngLat([ap.lon, ap.lat])
+            .addTo(map);
+          endpointMarkersRef.current.set(key, marker);
+        }
+      }
+
+      const desiredHubs = new Set<string>();
+      if (!p.compact) {
+        for (const f of routeGeo.airports.features) {
+          if (f.properties.role !== 'hub') continue;
+          const code = f.properties.iata;
+          desiredHubs.add(code);
+          if (!hubMarkersRef.current.has(code)) {
+            const el = createHubMarkerEl(code, false);
+            const marker = new Marker({
+              element: el,
+              anchor: 'center',
+              opacityWhenCovered: '0',
+            })
+              .setLngLat(f.geometry.coordinates)
+              .addTo(map);
+            hubMarkersRef.current.set(code, marker);
+          }
+        }
+      }
+      for (const [key, marker] of hubMarkersRef.current.entries()) {
+        if (!desiredHubs.has(key)) {
+          marker.remove();
+          hubMarkersRef.current.delete(key);
+        }
+      }
+      syncHubVisibility(map);
+    }
+  }
+
+  function applyAircraftMarker(map: MapLibreMap): void {
+    const p = propsRef.current;
+    if (!p.telemetry) {
       removeAircraftMarker();
+      return;
+    }
+
+    const nextAcId = p.aircraft?.id ?? '__default__';
+    if (!aircraftMarkerRef.current || aircraftIdRef.current !== nextAcId) {
+      removeAircraftMarker();
+      const handle = p.aircraft
+        ? createAircraftMarkerDom(p.aircraft)
+        : createFallbackAircraftMarkerHandle();
+      handle.element.setAttribute('aria-label', `${p.aircraft?.name ?? 'Aircraft'} transponder`);
+      handle.element.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (propsRef.current.compact) return;
+        setTransponderOpen((prev) => !prev);
+      });
+      const marker = new Marker({
+        element: handle.element,
+        anchor: 'center',
+        rotationAlignment: 'map',
+        pitchAlignment: 'map',
+        opacityWhenCovered: '0',
+        subpixelPositioning: true,
+      })
+        .setLngLat([p.telemetry.position.lon, p.telemetry.position.lat])
+        .setRotation(p.telemetry.headingDeg)
+        .addTo(map);
+
+      aircraftHandleRef.current = handle;
+      aircraftMarkerRef.current = marker;
+      aircraftIdRef.current = nextAcId;
+    } else {
+      aircraftMarkerRef.current.setLngLat([p.telemetry.position.lon, p.telemetry.position.lat]);
+      aircraftMarkerRef.current.setRotation(p.telemetry.headingDeg);
+    }
+
+    aircraftHandleRef.current?.update({
+      headingDeg: p.telemetry.headingDeg,
+      altitudeFt: p.telemetry.altitudeFt,
+      groundSpeedKts: p.telemetry.groundSpeedKts,
+      phase: p.telemetry.phase,
+    });
+  }
+
+  function applyFollowCamera(map: MapLibreMap, forceCamera: boolean): void {
+    const p = propsRef.current;
+    if (!p.origin || !p.destination) return;
+
+    if (!p.telemetry) {
       if (!hasFittedStaticRef.current || forceCamera) {
         fitStaticPoints(
           map,
@@ -891,34 +971,195 @@ export function FlightMap({
         );
         hasFittedStaticRef.current = true;
       }
-    }
-  }
-
-  function scheduleSceneUpdate(force = false): void {
-    const map = mapRef.current;
-    if (!map || !styleReadyRef.current || document.hidden) return;
-
-    const now = performance.now();
-    const elapsed = now - lastUpdateMsRef.current;
-
-    if (force || elapsed >= UPDATE_THROTTLE_MS) {
-      if (pendingTimerRef.current !== null) {
-        window.clearTimeout(pendingTimerRef.current);
-        pendingTimerRef.current = null;
-      }
-      lastUpdateMsRef.current = now;
-      applySceneData(map, force);
       return;
     }
 
-    if (pendingTimerRef.current === null) {
-      pendingTimerRef.current = window.setTimeout(() => {
-        pendingTimerRef.current = null;
-        if (!mapRef.current || !styleReadyRef.current || document.hidden) return;
-        lastUpdateMsRef.current = performance.now();
-        applySceneData(mapRef.current, false);
-      }, UPDATE_THROTTLE_MS - elapsed);
+    if (!followRef.current && !forceCamera) return;
+
+    const targetLngLat: [number, number] = [p.telemetry.position.lon, p.telemetry.position.lat];
+    const targetZoom = computeDynamicFollowZoom(
+      p.telemetry.phase,
+      p.telemetry.altitudeFt,
+      p.telemetry.distanceTotalKm || haversineDistanceKm(p.origin, p.destination),
+      p.compact,
+    );
+    const targetPitch = p.mode === 'globe' && !p.compact ? 38 : 0;
+    const camOptions = {
+      center: targetLngLat,
+      zoom: targetZoom,
+      pitch: targetPitch,
+      bearing: 0,
+    };
+
+    const now = performance.now();
+
+    if (!initialCameraAppliedRef.current) {
+      map.jumpTo(camOptions);
+      initialCameraAppliedRef.current = true;
+      lastCameraEaseMsRef.current = now;
+      lastCameraZoomRef.current = targetZoom;
+      lastCameraPitchRef.current = targetPitch;
+      return;
     }
+
+    if (forceCamera) {
+      map.easeTo({
+        ...camOptions,
+        duration: CAMERA_EASE_DURATION_MS,
+        essential: true,
+      });
+      lastCameraEaseMsRef.current = now;
+      lastCameraZoomRef.current = targetZoom;
+      lastCameraPitchRef.current = targetPitch;
+      return;
+    }
+
+    const elapsedSinceEase = now - lastCameraEaseMsRef.current;
+    const zoomShifted =
+      lastCameraZoomRef.current === null ||
+      Math.abs(targetZoom - lastCameraZoomRef.current) >= CAMERA_ZOOM_DELTA_THRESHOLD;
+    const pitchChanged =
+      lastCameraPitchRef.current === null || lastCameraPitchRef.current !== targetPitch;
+
+    // Check screen-space drift from viewport center (> 10% width/height)
+    let drifted = false;
+    const container = containerRef.current;
+    if (container) {
+      const vw = container.clientWidth;
+      const vh = container.clientHeight;
+      if (vw > 0 && vh > 0) {
+        try {
+          const pt = map.project(targetLngLat);
+          drifted =
+            Math.abs(pt.x - vw * 0.5) > vw * CAMERA_DRIFT_FRAC ||
+            Math.abs(pt.y - vh * 0.5) > vh * CAMERA_DRIFT_FRAC;
+        } catch {
+          drifted = false;
+        }
+      }
+    }
+
+    const isStationaryPhase = p.telemetry.phase === 'BOARDING' || p.telemetry.phase === 'ARRIVED';
+    const intervalElapsed = !isStationaryPhase && elapsedSinceEase >= CAMERA_EASE_INTERVAL_MS;
+
+    if (zoomShifted || pitchChanged || drifted || intervalElapsed) {
+      map.easeTo({
+        ...camOptions,
+        duration: CAMERA_EASE_DURATION_MS,
+        essential: true,
+      });
+      lastCameraEaseMsRef.current = now;
+      lastCameraZoomRef.current = targetZoom;
+      lastCameraPitchRef.current = targetPitch;
+    }
+  }
+
+  function applySceneData(map: MapLibreMap, forceCamera = false): void {
+    if (!styleReadyRef.current || document.hidden) return;
+    const p = propsRef.current;
+
+    ensureCustomSourcesAndLayers(map, p.compact);
+
+    const hasActiveRoute = Boolean(p.origin && p.destination);
+    const hasHistory = Boolean(p.historyRoutes && p.historyRoutes.length > 0 && !hasActiveRoute);
+
+    if (hasHistory) {
+      applyHistoryScene(map, forceCamera);
+      return;
+    }
+
+    if (!p.origin || !p.destination) {
+      setGeoJsonData(map, SRC_HISTORY_ROUTES, EMPTY_FEATURE_COLLECTION);
+      setGeoJsonData(map, SRC_HISTORY_AIRPORTS, EMPTY_FEATURE_COLLECTION);
+      setGeoJsonData(map, SRC_COMPLETED, EMPTY_FEATURE_COLLECTION);
+      setGeoJsonData(map, SRC_REMAINING, EMPTY_FEATURE_COLLECTION);
+      setGeoJsonData(map, SRC_RUNWAYS, EMPTY_FEATURE_COLLECTION);
+      clearMarkerMap(endpointMarkersRef.current);
+      clearMarkerMap(hubMarkersRef.current);
+      removeAircraftMarker();
+      lastMarkersRouteKeyRef.current = '';
+      if (!hasFittedStaticRef.current) {
+        map.jumpTo({ center: [20, 20], zoom: p.compact ? 1.0 : 1.5, pitch: 0, bearing: 0 });
+        hasFittedStaticRef.current = true;
+      }
+      return;
+    }
+
+    const now = performance.now();
+    applyRouteGeoJsonAndAirports(map);
+    lastRouteDataMsRef.current = now;
+    applyAircraftMarker(map);
+    lastMarkerUpdateMsRef.current = now;
+    lastPhaseRef.current = p.telemetry?.phase ?? null;
+    applyFollowCamera(map, forceCamera);
+  }
+
+  function scheduleSceneUpdate(forceCamera = false, forceRoute = false): void {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current || document.hidden) return;
+
+    const p = propsRef.current;
+    const hasActiveRoute = Boolean(p.origin && p.destination);
+
+    if (forceCamera || !hasActiveRoute || !p.telemetry) {
+      clearScheduledTimers();
+      applySceneData(map, forceCamera);
+      return;
+    }
+
+    ensureCustomSourcesAndLayers(map, p.compact);
+
+    const now = performance.now();
+    const curPhase = p.telemetry.phase;
+    const prevPhase = lastPhaseRef.current;
+    const phaseChanged = prevPhase !== curPhase;
+    const runwayPhaseChanged =
+      prevPhase !== null &&
+      phaseChanged &&
+      (isRunwayPhase(prevPhase) || isRunwayPhase(curPhase));
+    lastPhaseRef.current = curPhase;
+
+    // 1. Route GeoJSON (0.5 Hz = 2000ms cap; immediate on load / route / runway-phase change)
+    const routeElapsed = now - lastRouteDataMsRef.current;
+    if (forceRoute || runwayPhaseChanged || lastRouteDataMsRef.current === 0 || routeElapsed >= ROUTE_GEOJSON_THROTTLE_MS) {
+      if (pendingRouteTimerRef.current !== null) {
+        window.clearTimeout(pendingRouteTimerRef.current);
+        pendingRouteTimerRef.current = null;
+      }
+      lastRouteDataMsRef.current = now;
+      applyRouteGeoJsonAndAirports(map);
+    } else if (pendingRouteTimerRef.current === null) {
+      pendingRouteTimerRef.current = window.setTimeout(() => {
+        pendingRouteTimerRef.current = null;
+        if (!mapRef.current || !styleReadyRef.current || document.hidden) return;
+        lastRouteDataMsRef.current = performance.now();
+        applyRouteGeoJsonAndAirports(mapRef.current);
+      }, ROUTE_GEOJSON_THROTTLE_MS - routeElapsed);
+    }
+
+    // 2. Aircraft Marker (4 Hz CRUISE, 10 Hz dynamic, 0 Hz BOARDING/ARRIVED once placed)
+    const markerInterval = getMarkerIntervalMs(curPhase);
+    const markerNeedsFirstDraw = !aircraftMarkerRef.current || phaseChanged || forceRoute;
+    const markerElapsed = now - lastMarkerUpdateMsRef.current;
+
+    if (markerNeedsFirstDraw || markerElapsed >= markerInterval) {
+      if (pendingMarkerTimerRef.current !== null) {
+        window.clearTimeout(pendingMarkerTimerRef.current);
+        pendingMarkerTimerRef.current = null;
+      }
+      lastMarkerUpdateMsRef.current = now;
+      applyAircraftMarker(map);
+    } else if (Number.isFinite(markerInterval) && pendingMarkerTimerRef.current === null) {
+      pendingMarkerTimerRef.current = window.setTimeout(() => {
+        pendingMarkerTimerRef.current = null;
+        if (!mapRef.current || !styleReadyRef.current || document.hidden) return;
+        lastMarkerUpdateMsRef.current = performance.now();
+        applyAircraftMarker(mapRef.current);
+      }, markerInterval - markerElapsed);
+    }
+
+    // 3. Follow Plane Camera (jumpTo on lock, easeTo gated by 4000ms / 10% drift / >=0.35 zoom)
+    applyFollowCamera(map, false);
   }
 
   // Initialize MapLibre instance strictly once per mount.
@@ -948,8 +1189,9 @@ export function FlightMap({
         bearing: 0,
         interactive: initProps.interactive && !initProps.compact,
         attributionControl: false,
-        pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
-        maxTileCacheSize: 40,
+        pixelRatio: Math.min(window.devicePixelRatio || 1, 1.25),
+        canvasContextAttributes: { antialias: false },
+        maxTileCacheSize: 24,
         fadeDuration: 150,
       });
     } catch (err) {
@@ -1058,10 +1300,9 @@ export function FlightMap({
 
     const handleVisibility = () => {
       if (!document.hidden) {
-        scheduleSceneUpdate(false);
-      } else if (pendingTimerRef.current !== null) {
-        window.clearTimeout(pendingTimerRef.current);
-        pendingTimerRef.current = null;
+        scheduleSceneUpdate(false, true);
+      } else {
+        clearScheduledTimers();
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
@@ -1077,10 +1318,7 @@ export function FlightMap({
     mapRef.current = map;
 
     return () => {
-      if (pendingTimerRef.current !== null) {
-        window.clearTimeout(pendingTimerRef.current);
-        pendingTimerRef.current = null;
-      }
+      clearScheduledTimers();
       resizeObserver?.disconnect();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
@@ -1151,9 +1389,16 @@ export function FlightMap({
   useEffect(() => {
     hasFittedStaticRef.current = false;
     initialCameraAppliedRef.current = false;
+    lastRouteDataMsRef.current = 0;
+    lastMarkerUpdateMsRef.current = 0;
+    lastCameraEaseMsRef.current = 0;
+    lastCameraZoomRef.current = null;
+    lastCameraPitchRef.current = null;
+    lastMarkersRouteKeyRef.current = '';
+    lastPhaseRef.current = null;
     followRef.current = true;
     setIsFollowing(true);
-    scheduleSceneUpdate(true);
+    scheduleSceneUpdate(true, true);
   }, [origin?.iata, destination?.iata, historyRoutes]);
 
   // Throttled live telemetry / route / marker update.
