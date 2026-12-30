@@ -1,5 +1,10 @@
 import type { ComponentChildren } from 'preact';
 import { useCallback, useEffect, useState } from 'preact/hooks';
+import {
+  getFullscreenState,
+  subscribeFullscreenChange,
+  toggleFullscreenState,
+} from '../platform/fullscreen';
 import type {
   ActiveFlightState,
   Aircraft,
@@ -80,6 +85,129 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
+function DivertIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M4.5 13V3"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeDasharray="2 2"
+        strokeLinecap="square"
+      />
+      <path
+        d="M4.5 11L11.5 4.5"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="square"
+      />
+      <path
+        d="M8.5 4H12V7.5"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="square"
+        strokeLinejoin="miter"
+      />
+    </svg>
+  );
+}
+
+function CockpitIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M2 4H14M2 8H14M2 12H14"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinecap="square"
+      />
+      <rect
+        x="4"
+        y="2.5"
+        width="3"
+        height="3"
+        fill="var(--bg-obsidian)"
+        stroke="currentColor"
+        strokeWidth="1.25"
+      />
+      <rect
+        x="9.5"
+        y="6.5"
+        width="3"
+        height="3"
+        fill="var(--bg-obsidian)"
+        stroke="currentColor"
+        strokeWidth="1.25"
+      />
+      <rect
+        x="5"
+        y="10.5"
+        width="3"
+        height="3"
+        fill="var(--bg-obsidian)"
+        stroke="currentColor"
+        strokeWidth="1.25"
+      />
+    </svg>
+  );
+}
+
+function AudioIcon({ enabled }: { enabled: boolean }) {
+  if (enabled) {
+    return (
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path
+          d="M2.5 6H5.5L9 3V13L5.5 10H2.5V6Z"
+          stroke="currentColor"
+          strokeWidth="1.3"
+          strokeLinejoin="miter"
+        />
+        <path
+          d="M11.5 5.5C12.5 6.5 12.5 9.5 11.5 10.5M13.5 3.5C15.2 5.5 15.2 10.5 13.5 12.5"
+          stroke="currentColor"
+          strokeWidth="1.2"
+          strokeLinecap="square"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M2.5 6H5.5L9 3V13L5.5 10H2.5V6Z"
+        stroke="currentColor"
+        strokeWidth="1.3"
+      />
+      <path
+        d="M11.5 6L14.5 10M14.5 6L11.5 10"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="square"
+      />
+    </svg>
+  );
+}
+
+function FullscreenIcon({ active }: { active: boolean }) {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      {active ? (
+        <path
+          d="M6 2.5V6H2.5M10 2.5V6H13.5M6 13.5V10H2.5M10 13.5V10H13.5"
+          stroke="currentColor"
+          strokeWidth="1.3"
+        />
+      ) : (
+        <path
+          d="M2.5 6V2.5H6M13.5 6V2.5H10M2.5 10V13.5H6M13.5 10V13.5H10"
+          stroke="currentColor"
+          strokeWidth="1.3"
+        />
+      )}
+    </svg>
+  );
+}
+
 export function InFlightHUD({
   flight,
   origin,
@@ -96,6 +224,7 @@ export function InFlightHUD({
 }: InFlightHUDProps) {
   const [mapFull, setMapFull] = useState(false);
   const [abortModalOpen, setAbortModalOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [arrivalNotes, setArrivalNotes] = useState(flight.plan.notes ?? '');
 
@@ -104,29 +233,33 @@ export function InFlightHUD({
   const viewMode = settings.lastWindowMode;
 
   useEffect(() => {
-    const syncFullscreen = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+    let active = true;
+    void Promise.resolve(getFullscreenState())
+      .then((enabled) => {
+        if (active) setIsFullscreen(Boolean(enabled));
+      })
+      .catch(() => {
+        // Ignore platform fullscreen query errors
+      });
+    const unsubscribe = subscribeFullscreenChange((enabled) => {
+      if (active) setIsFullscreen(Boolean(enabled));
+    });
+    return () => {
+      active = false;
+      unsubscribe();
     };
-    syncFullscreen();
-    document.addEventListener('fullscreenchange', syncFullscreen);
-    return () => document.removeEventListener('fullscreenchange', syncFullscreen);
   }, []);
 
   const toggleFullscreen = useCallback(() => {
-    if (typeof document === 'undefined') return;
-    try {
-      if (document.fullscreenElement) {
-        void document.exitFullscreen().catch(() => {
-          // Ignore fullscreen exit errors
-        });
-      } else {
-        void document.documentElement.requestFullscreen?.().catch(() => {
-          // Ignore fullscreen request errors
-        });
-      }
-    } catch {
-      // Unsupported
-    }
+    void Promise.resolve(toggleFullscreenState())
+      .then((enabled) => {
+        if (typeof enabled === 'boolean') {
+          setIsFullscreen(enabled);
+        }
+      })
+      .catch(() => {
+        // Ignore platform fullscreen toggle errors
+      });
   }, []);
 
   const cycleViewMode = useCallback(() => {
@@ -136,6 +269,18 @@ export function InFlightHUD({
     onUpdateSettings({ lastWindowMode: next });
   }, [settings.lastWindowMode, onUpdateSettings]);
 
+  const cycleQuickView = useCallback(() => {
+    if (mapFull) {
+      setMapFull(false);
+      onUpdateSettings({ lastWindowMode: 'split' });
+    } else if (viewMode === 'split') {
+      setMapFull(false);
+      onUpdateSettings({ lastWindowMode: 'wing' });
+    } else {
+      setMapFull(true);
+    }
+  }, [mapFull, viewMode, onUpdateSettings]);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isEditableTarget(e.target)) return;
@@ -144,6 +289,8 @@ export function InFlightHUD({
       if (e.key === 'Escape') {
         if (abortModalOpen) {
           setAbortModalOpen(false);
+        } else if (drawerOpen) {
+          setDrawerOpen(false);
         }
         return;
       }
@@ -169,6 +316,7 @@ export function InFlightHUD({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
     abortModalOpen,
+    drawerOpen,
     isArrived,
     onTogglePause,
     onUpdateSettings,
@@ -192,6 +340,21 @@ export function InFlightHUD({
 
   const isPureMode = viewMode === 'pure' && !mapFull;
 
+  const quickViewLabel = mapFull
+    ? 'MAP'
+    : viewMode === 'split'
+      ? 'SPLIT'
+      : viewMode === 'horizon'
+        ? 'HRZN'
+        : viewMode === 'pure'
+          ? 'PURE'
+          : 'WING';
+
+  const openDivertModal = () => {
+    setDrawerOpen(false);
+    setAbortModalOpen(true);
+  };
+
   return (
     <section
       class={`hud-root ${isPureMode ? 'is-pure' : ''} ${isPaused ? 'is-paused' : ''}`}
@@ -200,17 +363,26 @@ export function InFlightHUD({
       {/* TOP TELEMETRY STRIP */}
       <header class="hud-top-bar">
         <div class="hud-identity">
-          <div class="hud-route mono">
-            <span>{origin.iata}</span>
-            <span class="hud-route-arrow" aria-hidden="true">→</span>
-            <span>{destination.iata}</span>
+          <div class="hud-route-row">
+            <div class="hud-route mono">
+              <span>{origin.iata}</span>
+              <span class="hud-route-arrow" aria-hidden="true">→</span>
+              <span>{destination.iata}</span>
+            </div>
+            <span
+              class={`hud-phase-badge hud-phase-badge--mobile mono ${
+                isPaused ? 'is-paused' : isArrived ? 'is-arrived' : 'is-live'
+              }`}
+            >
+              {isPaused ? 'HOLD' : PHASE_LABELS[telemetry.phase]}
+            </span>
           </div>
           <div class="hud-badges">
             <span class="hud-chip mono">{flight.plan.flightNumber}</span>
             <span class="hud-chip mono">SEAT {flight.plan.seat}</span>
             <span class="hud-chip">{flight.plan.intentTag}</span>
             <span
-              class={`hud-phase-badge mono ${
+              class={`hud-phase-badge hud-phase-badge--desktop mono ${
                 isPaused ? 'is-paused' : isArrived ? 'is-arrived' : 'is-live'
               }`}
             >
@@ -220,7 +392,7 @@ export function InFlightHUD({
         </div>
 
         <div class="hud-countdown-block">
-          <span class="label-board">Remaining</span>
+          <span class="label-board hud-countdown-label">Remaining</span>
           <div class="hud-countdown mono">{formatCountdown(telemetry.remainingMs)}</div>
         </div>
 
@@ -234,7 +406,7 @@ export function InFlightHUD({
             <span class="hud-metric-val mono">{speedDisplay}</span>
           </div>
           <div class="hud-metric">
-            <span class="label-board">Dist Rem</span>
+            <span class="label-board">Dist</span>
             <span class="hud-metric-val mono">{distanceRemaining}</span>
           </div>
           <div class="hud-metric">
@@ -285,7 +457,7 @@ export function InFlightHUD({
         )}
       </div>
 
-      {/* BOTTOM INSTRUMENT CONTROL DECK */}
+      {/* DESKTOP BOTTOM INSTRUMENT CONTROL DECK (>= 900px) */}
       <footer class="hud-bottom-bar">
         {/* View Mode + Full Map */}
         <div class="hud-control-group">
@@ -348,36 +520,7 @@ export function InFlightHUD({
             title="Mute / Unmute (M)"
             onClick={() => onUpdateSettings({ audioEnabled: !settings.audioEnabled })}
           >
-            {settings.audioEnabled ? (
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path
-                  d="M2.5 6H5.5L9 3V13L5.5 10H2.5V6Z"
-                  stroke="currentColor"
-                  strokeWidth="1.3"
-                  strokeLinejoin="miter"
-                />
-                <path
-                  d="M11.5 5.5C12.5 6.5 12.5 9.5 11.5 10.5M13.5 3.5C15.2 5.5 15.2 10.5 13.5 12.5"
-                  stroke="currentColor"
-                  strokeWidth="1.2"
-                  strokeLinecap="square"
-                />
-              </svg>
-            ) : (
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path
-                  d="M2.5 6H5.5L9 3V13L5.5 10H2.5V6Z"
-                  stroke="currentColor"
-                  strokeWidth="1.3"
-                />
-                <path
-                  d="M11.5 6L14.5 10M14.5 6L11.5 10"
-                  stroke="currentColor"
-                  strokeWidth="1.3"
-                  strokeLinecap="square"
-                />
-              </svg>
-            )}
+            <AudioIcon enabled={settings.audioEnabled} />
             <span>{settings.audioEnabled ? 'SND' : 'MUTE'}</span>
           </button>
 
@@ -412,7 +555,7 @@ export function InFlightHUD({
           )}
         </div>
 
-        {/* Actions: Eco, Fullscreen, Pause, Abort */}
+        {/* Actions: Eco, Fullscreen, Pause, Divert */}
         <div class="hud-control-group hud-actions-group">
           <button
             type="button"
@@ -428,26 +571,13 @@ export function InFlightHUD({
 
           <button
             type="button"
-            class="hud-icon-btn mono"
+            class={`hud-icon-btn mono ${isFullscreen ? 'is-active' : ''}`}
             aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            aria-pressed={isFullscreen}
             title="Fullscreen (F)"
             onClick={toggleFullscreen}
           >
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              {isFullscreen ? (
-                <path
-                  d="M6 2.5V6H2.5M10 2.5V6H13.5M6 13.5V10H2.5M10 13.5V10H13.5"
-                  stroke="currentColor"
-                  strokeWidth="1.3"
-                />
-              ) : (
-                <path
-                  d="M2.5 6V2.5H6M13.5 6V2.5H10M2.5 10V13.5H6M13.5 10V13.5H10"
-                  stroke="currentColor"
-                  strokeWidth="1.3"
-                />
-              )}
-            </svg>
+            <FullscreenIcon active={isFullscreen} />
             <span>{isFullscreen ? 'EXIT' : 'FULL'}</span>
           </button>
 
@@ -463,16 +593,212 @@ export function InFlightHUD({
 
           <button
             type="button"
-            class="hud-abort-btn mono"
+            class="hud-divert-btn mono"
             disabled={isArrived}
-            onClick={() => setAbortModalOpen(true)}
+            onClick={openDivertModal}
           >
-            Abort
+            <DivertIcon />
+            <span>Divert</span>
           </button>
         </div>
       </footer>
 
-      {/* ABORT CONFIRMATION MODAL (No window.confirm) */}
+      {/* MOBILE COMPACT SINGLE-ROW BOTTOM BAR (< 900px) */}
+      <footer class="hud-mobile-bar" aria-label="Mobile flight controls">
+        <button
+          type="button"
+          class="hud-mobile-view-btn mono"
+          aria-label={`View mode: ${quickViewLabel}. Tap to cycle`}
+          onClick={cycleQuickView}
+        >
+          <span class="hud-mobile-view-dot" aria-hidden="true" />
+          <span>{quickViewLabel}</span>
+        </button>
+
+        <button
+          type="button"
+          class={`hud-mobile-cockpit-btn mono ${drawerOpen ? 'is-active' : ''}`}
+          aria-expanded={drawerOpen}
+          aria-controls="hud-cockpit-drawer"
+          onClick={() => setDrawerOpen((prev) => !prev)}
+        >
+          <CockpitIcon />
+          <span>Cockpit</span>
+        </button>
+
+        <button
+          type="button"
+          class={`hud-mobile-pause-btn mono ${isPaused ? 'is-paused' : ''}`}
+          disabled={isArrived}
+          onClick={onTogglePause}
+        >
+          {isPaused ? 'Resume' : 'Pause'}
+        </button>
+
+        <button
+          type="button"
+          class="hud-divert-btn hud-mobile-divert-btn mono"
+          disabled={isArrived}
+          onClick={openDivertModal}
+        >
+          <DivertIcon />
+          <span>Divert</span>
+        </button>
+      </footer>
+
+      {/* SLIDE-UP COCKPIT DRAWER (flat obsidian scrim, zero blur, zero shadow) */}
+      <div
+        class={`hud-drawer-scrim ${drawerOpen ? 'is-open' : ''}`}
+        aria-hidden="true"
+        onClick={() => setDrawerOpen(false)}
+      />
+      <div
+        id="hud-cockpit-drawer"
+        class={`hud-drawer ${drawerOpen ? 'is-open' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="hud-drawer-title"
+        aria-hidden={!drawerOpen}
+      >
+        <div class="hud-drawer-handle-wrap" aria-hidden="true">
+          <span class="hud-drawer-handle" />
+        </div>
+        <div class="hud-drawer-head">
+          <span id="hud-drawer-title" class="hud-drawer-title mono">
+            Cockpit Controls
+          </span>
+          <button
+            type="button"
+            class="hud-drawer-close mono"
+            aria-label="Close cockpit controls"
+            onClick={() => setDrawerOpen(false)}
+          >
+            ×
+          </button>
+        </div>
+
+        <div class="hud-drawer-body">
+          <div class="hud-drawer-section">
+            <span class="label-board hud-drawer-label">View Mode</span>
+            <div class="hud-seg-group hud-drawer-seg-5" role="group" aria-label="View mode">
+              {VIEW_MODES.map((m) => {
+                const active = !mapFull && viewMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    class={`hud-seg-btn mono ${active ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setMapFull(false);
+                      onUpdateSettings({ lastWindowMode: m.id });
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                class={`hud-seg-btn mono ${mapFull ? 'is-active' : ''}`}
+                aria-pressed={mapFull}
+                onClick={() => setMapFull((prev) => !prev)}
+              >
+                Map
+              </button>
+            </div>
+          </div>
+
+          <div class="hud-drawer-section">
+            <span class="label-board hud-drawer-label">Sky / Time of Day</span>
+            <div class="hud-seg-group hud-drawer-seg-5" role="group" aria-label="Sky time of day">
+              {TIME_MODES.map((t) => {
+                const active = settings.timeOfDay === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    class={`hud-seg-btn mono ${active ? 'is-active' : ''}`}
+                    onClick={() => onUpdateSettings({ timeOfDay: t.id })}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div class="hud-drawer-section">
+            <span class="label-board hud-drawer-label">Cabin Audio</span>
+            <div class="hud-drawer-audio-row">
+              <button
+                type="button"
+                class={`hud-icon-btn hud-drawer-btn mono ${settings.audioEnabled ? 'is-active' : ''}`}
+                aria-label={settings.audioEnabled ? 'Mute cabin audio' : 'Unmute cabin audio'}
+                aria-pressed={settings.audioEnabled}
+                onClick={() => onUpdateSettings({ audioEnabled: !settings.audioEnabled })}
+              >
+                <AudioIcon enabled={settings.audioEnabled} />
+                <span>{settings.audioEnabled ? 'SND' : 'MUTE'}</span>
+              </button>
+
+              <input
+                type="range"
+                class="hud-volume-slider hud-drawer-slider"
+                min={0}
+                max={1}
+                step={0.05}
+                value={settings.audioVolume}
+                aria-label="Cabin audio volume"
+                onInput={(e) => {
+                  const val = Number((e.currentTarget as HTMLInputElement).value);
+                  onUpdateSettings({
+                    audioVolume: val,
+                    audioEnabled: val > 0 ? true : settings.audioEnabled,
+                  });
+                }}
+              />
+
+              <button
+                type="button"
+                class={`hud-chime-btn hud-drawer-btn mono ${settings.chimesEnabled ? 'is-active' : ''}`}
+                aria-pressed={settings.chimesEnabled}
+                onClick={() => onUpdateSettings({ chimesEnabled: !settings.chimesEnabled })}
+              >
+                Chime
+              </button>
+            </div>
+          </div>
+
+          <div class="hud-drawer-section">
+            <span class="label-board hud-drawer-label">System</span>
+            <div class="hud-drawer-sys-row">
+              <button
+                type="button"
+                class={`hud-eco-btn hud-drawer-sys-btn mono ${settings.ecoMode ? 'is-active' : ''}`}
+                aria-label={settings.ecoMode ? 'Disable Eco Mode' : 'Enable Eco Mode'}
+                aria-pressed={settings.ecoMode}
+                onClick={() => onUpdateSettings({ ecoMode: !settings.ecoMode })}
+              >
+                <span class="hud-eco-dot" aria-hidden="true" />
+                <span>ECO</span>
+              </button>
+
+              <button
+                type="button"
+                class={`hud-icon-btn hud-drawer-sys-btn mono ${isFullscreen ? 'is-active' : ''}`}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                aria-pressed={isFullscreen}
+                onClick={toggleFullscreen}
+              >
+                <FullscreenIcon active={isFullscreen} />
+                <span>{isFullscreen ? 'EXIT FULL' : 'FULL'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* DIVERT CONFIRMATION MODAL (No window.confirm) */}
       {abortModalOpen && (
         <div
           class="hud-overlay"
@@ -483,13 +809,19 @@ export function InFlightHUD({
           <div class="hud-modal">
             <div class="hud-modal-stripe is-alert" />
             <div class="hud-modal-body">
-              <span class="label-board hud-alert-label">Flight Abort</span>
+              <div class="hud-modal-eyebrow-row">
+                <span class="label-board hud-alert-label">Flight Diversion</span>
+                <span class="hud-modal-route mono">
+                  {origin.iata} → {destination.iata}
+                </span>
+              </div>
               <h2 id="hud-abort-title" class="hud-modal-title">
-                End {flight.plan.flightNumber} early?
+                DIVERT FLIGHT?
               </h2>
               <p class="hud-modal-copy">
-                You are currently {Math.round(progressPct)}% en route from {origin.city} ({origin.iata}) to{' '}
-                {destination.city} ({destination.iata}). Ending now will divert and log the session as aborted.
+                {flight.plan.flightNumber} is currently {Math.round(progressPct)}% en route from{' '}
+                {origin.city} ({origin.iata}) to {destination.city} ({destination.iata}). Ending
+                now will divert and log this session as aborted.
               </p>
               <div class="hud-modal-actions">
                 <button
@@ -497,7 +829,7 @@ export function InFlightHUD({
                   class="hud-btn-secondary mono"
                   onClick={() => setAbortModalOpen(false)}
                 >
-                  Continue Flight
+                  Stay on Course
                 </button>
                 <button
                   type="button"
@@ -507,7 +839,8 @@ export function InFlightHUD({
                     onAbortFlight();
                   }}
                 >
-                  Abort &amp; Return
+                  <DivertIcon />
+                  <span>Confirm Diversion / End Flight</span>
                 </button>
               </div>
             </div>

@@ -131,10 +131,10 @@
   font-weight: 700;
 }
 
-/* Bottom-right RE-CENTER / Follow pill */
+/* Bottom-right RE-CENTER / Follow pill (clears compact attribution bar) */
 .ff-map__recenter {
   position: absolute;
-  bottom: 26px;
+  bottom: 34px;
   right: var(--space-2);
   z-index: 6;
   display: inline-flex;
@@ -169,10 +169,10 @@
   background-color: currentColor;
 }
 
-/* Bottom-left subtle mode/follow caption */
+/* Top-left subtle mode/follow caption (keeps bottom-right attribution unobstructed) */
 .ff-map__caption {
   position: absolute;
-  bottom: var(--space-2);
+  top: var(--space-2);
   left: var(--space-2);
   z-index: 5;
   pointer-events: none;
@@ -189,6 +189,7 @@
   text-transform: uppercase;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .ff-map__caption-dot {
@@ -202,10 +203,10 @@
   background-color: var(--text-muted);
 }
 
-/* Subtle offline fallback banner (top-left) */
+/* Subtle offline fallback banner (top-left, below caption) */
 .ff-map__offline {
   position: absolute;
-  top: var(--space-2);
+  top: 34px;
   left: var(--space-2);
   z-index: 6;
   max-width: min(360px, calc(100% - 16px));
@@ -479,9 +480,16 @@
 }
 
 @media (max-width: 640px) {
+  .ff-map__toggle-btn {
+    padding: 4px 6px;
+  }
+
+  .ff-map__controls {
+    max-width: calc(100% - 156px);
+  }
+
   .ff-map__offline {
-    top: auto;
-    bottom: 34px;
+    top: 34px;
     left: var(--space-2);
     max-width: calc(100% - 16px);
   }
