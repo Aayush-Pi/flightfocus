@@ -105,6 +105,7 @@ export class CabinAudioEngine {
   private volume = 0.5;
   private running = false;
   private disposed = false;
+  private startToken = 0;
 
   private currentPhase: FlightPhase = 'BOARDING';
   private currentAltitudeFt = 0;
@@ -385,6 +386,7 @@ export class CabinAudioEngine {
 
   async start(): Promise<void> {
     if (this.disposed) return;
+    const token = ++this.startToken;
     const ctx = this.ensureContext();
     if (!ctx) return;
 
@@ -396,6 +398,8 @@ export class CabinAudioEngine {
       }
     }
 
+    if (this.disposed || token !== this.startToken) return;
+
     if (!this.running) {
       this.buildAmbienceGraph(ctx);
     }
@@ -405,6 +409,7 @@ export class CabinAudioEngine {
   }
 
   stop(): void {
+    this.startToken++;
     this.teardownAmbienceGraph();
   }
 
@@ -501,6 +506,7 @@ export class CabinAudioEngine {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.startToken++;
     this.teardownAmbienceGraph();
 
     try {

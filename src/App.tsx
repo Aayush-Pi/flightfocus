@@ -84,6 +84,8 @@ export function App() {
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const settingsRef = useRef<UserSettings>(DEFAULT_USER_SETTINGS);
   settingsRef.current = settings;
+  const activeFlightRef = useRef<ActiveFlightState | null>(null);
+  activeFlightRef.current = activeFlight;
 
   const getAudioEngine = useCallback((): CabinAudioEngine => {
     if (!audioRef.current) {
@@ -200,6 +202,7 @@ export function App() {
   useEffect(() => {
     const shouldHold =
       screen === 'inflight' && activeFlight !== null && activeFlight.status === 'running';
+    let cancelled = false;
 
     const releaseWakeLock = () => {
       const sentinel = wakeLockRef.current;
@@ -212,10 +215,16 @@ export function App() {
     };
 
     const requestWakeLock = async () => {
-      if (!shouldHold || document.hidden || wakeLockRef.current) return;
+      if (cancelled || !shouldHold || document.hidden || wakeLockRef.current) return;
       if (!navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') return;
       try {
         const sentinel = await navigator.wakeLock.request('screen');
+        if (cancelled || document.hidden) {
+          void sentinel.release().catch(() => {
+            // Ignore release errors when browser already released the lock.
+          });
+          return;
+        }
         wakeLockRef.current = sentinel;
         sentinel.addEventListener('release', () => {
           if (wakeLockRef.current === sentinel) {
@@ -243,6 +252,7 @@ export function App() {
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
+      cancelled = true;
       document.removeEventListener('visibilitychange', onVisibilityChange);
       releaseWakeLock();
     };
@@ -296,6 +306,8 @@ export function App() {
 
     if (activeFlight.status === 'running') {
       engine.updatePhase(phase, altitudeFt, groundSpeedKts);
+    } else if (activeFlight.status === 'arrived') {
+      engine.updatePhase('ARRIVED', 0, 0);
     }
 
     if (prevPhase !== null && prevPhase !== phase) {
@@ -354,36 +366,40 @@ export function App() {
   );
 
   const handleTogglePause = useCallback(() => {
-    setActiveFlight((prev) => {
-      if (!prev || prev.status === 'arrived') return prev;
-      const currentNow = Date.now();
+    const prev = activeFlightRef.current;
+    if (!prev || prev.status === 'arrived') return;
+
+    const currentNow = Date.now();
+    let next: ActiveFlightState;
+
+    if (prev.status === 'running') {
+      next = {
+        ...prev,
+        status: 'paused',
+        pausedAt: currentNow,
+      };
+      activeFlightRef.current = next;
       setNowMs(currentNow);
-
-      let next: ActiveFlightState;
-      if (prev.status === 'running') {
-        next = {
-          ...prev,
-          status: 'paused',
-          pausedAt: currentNow,
-        };
-        audioRef.current?.stop();
-      } else {
-        const pausedDuration = prev.pausedAt ? Math.max(0, currentNow - prev.pausedAt) : 0;
-        next = {
-          ...prev,
-          status: 'running',
-          pausedAt: null,
-          pausedAccumulatedMs: prev.pausedAccumulatedMs + pausedDuration,
-        };
-        const engine = getAudioEngine();
-        if (settingsRef.current.audioEnabled) {
-          void engine.start();
-        }
-      }
-
+      setActiveFlight(next);
       void saveActiveFlight(next);
-      return next;
-    });
+      audioRef.current?.stop();
+    } else {
+      const pausedDuration = prev.pausedAt ? Math.max(0, currentNow - prev.pausedAt) : 0;
+      next = {
+        ...prev,
+        status: 'running',
+        pausedAt: null,
+        pausedAccumulatedMs: prev.pausedAccumulatedMs + pausedDuration,
+      };
+      activeFlightRef.current = next;
+      setNowMs(currentNow);
+      setActiveFlight(next);
+      void saveActiveFlight(next);
+      if (settingsRef.current.audioEnabled) {
+        const engine = getAudioEngine();
+        void engine.start();
+      }
+    }
   }, [getAudioEngine]);
 
   const finalizeFlight = useCallback(

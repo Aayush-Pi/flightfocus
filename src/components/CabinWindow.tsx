@@ -939,7 +939,7 @@ export function CabinWindow({
     const onVisibility = () => {
       if (document.hidden) {
         stopLoop();
-      } else {
+      } else if (propsRef.current.shade < 0.995) {
         drawScene(animTimeRef.current);
         lastDrawRef.current = performance.now();
         startLoop();
