@@ -18,6 +18,46 @@ export interface FlightLogProps {
 }
 
 const HEATMAP_BUCKETS = ['#15181E', '#3D351E', '#6E5C25', '#B38E31', '#F5C542'] as const;
+const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+const MONTH_UPPER = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'] as const;
+const GATE_CONCOURSES = ['A', 'B', 'C', 'D', 'E', 'G'] as const;
+const HEATMAP_WEEKS = 26;
+
+function deriveBoardingGate(originIata: string, flightNumber: string): string {
+  const seed = `${originIata.toUpperCase()}-${flightNumber.toUpperCase()}`;
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const h = Math.abs(hash) >>> 0;
+  const concourse = GATE_CONCOURSES[h % GATE_CONCOURSES.length];
+  const gateNum = ((h >>> 4) % 36) + 1;
+  return `${concourse}${String(gateNum).padStart(2, '0')}`;
+}
+
+function buildBarcodeBars(seed: string, totalWidth = 140, maxBars = 36): Array<{ x: number; w: number }> {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const bars: Array<{ x: number; w: number }> = [];
+  let cursor = 0;
+  let idx = 0;
+  while (cursor < totalWidth - 3 && idx < maxBars) {
+    hash ^= hash << 13;
+    hash ^= hash >>> 17;
+    hash ^= hash << 5;
+    const h = hash >>> 0;
+    const barW = (h % 3) + 1;
+    const gapW = ((h >>> 4) % 3) + 1;
+    bars.push({ x: cursor, w: barW });
+    cursor += barW + gapW;
+    idx++;
+  }
+  return bars;
+}
 
 function toLocalDayKey(date: Date): string {
   const y = date.getFullYear();
@@ -26,20 +66,33 @@ function toLocalDayKey(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-function formatDayHuman(date: Date): string {
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  return `${months[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()}`;
+function formatDayShort(date: Date): string {
+  return `${MONTH_ABBR[date.getMonth()]} ${date.getDate()}`;
 }
 
 function formatShortDate(timestamp: number): string {
   const d = new Date(timestamp);
-  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-  return `${String(d.getDate()).padStart(2, '0')} ${months[d.getMonth()]} ${d.getFullYear()}`;
+  return `${String(d.getDate()).padStart(2, '0')} ${MONTH_UPPER[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+function formatDateTime(timestamp: number): string {
+  const d = new Date(timestamp);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${formatShortDate(timestamp)} · ${hh}:${mm}`;
+}
+
+function formatFocusTime(minutes: number): string {
+  const rounded = Math.max(0, Math.round(minutes));
+  const h = Math.floor(rounded / 60);
+  const m = rounded % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
 }
 
 function formatWeekLabel(weekStart: Date): string {
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  return `${months[weekStart.getMonth()]} ${weekStart.getDate()}`;
+  return `${MONTH_ABBR[weekStart.getMonth()]} ${weekStart.getDate()}`;
 }
 
 function getBucketIndex(minutes: number): number {
@@ -55,7 +108,6 @@ function computeStreakDays(activeDayKeys: Set<string>): number {
   const cursor = new Date();
   cursor.setHours(12, 0, 0, 0);
 
-  // If no flight yet today, allow streak counting backwards from yesterday
   if (!activeDayKeys.has(toLocalDayKey(cursor))) {
     cursor.setDate(cursor.getDate() - 1);
   }
@@ -66,6 +118,28 @@ function computeStreakDays(activeDayKeys: Set<string>): number {
     cursor.setDate(cursor.getDate() - 1);
   }
   return streak;
+}
+
+interface HeatmapDay {
+  key: string;
+  label: string;
+  minutes: number;
+  flights: number;
+  routes: string[];
+  col: number;
+  row: number;
+  bucket: number;
+  isToday: boolean;
+}
+
+function formatDayReadout(day: HeatmapDay): string {
+  if (day.flights === 0) {
+    return `${day.label}${day.isToday ? ' (Today)' : ''} · 0m · No flights`;
+  }
+  const routeSummary = day.routes.length > 0 ? ` (${day.routes.join(', ')})` : '';
+  return `${day.label}${day.isToday ? ' (Today)' : ''} · ${formatFocusTime(day.minutes)} · ${
+    day.flights
+  } flight${day.flights === 1 ? '' : 's'}${routeSummary}`;
 }
 
 export function FlightLog({
@@ -79,17 +153,14 @@ export function FlightLog({
   onDeleteSession,
   renderHistoryMap,
 }: FlightLogProps) {
-  const [hoveredDay, setHoveredDay] = useState<{
-    key: string;
-    label: string;
-    minutes: number;
-    flights: number;
-  } | null>(null);
+  const [hoveredDayKey, setHoveredDayKey] = useState<string | null>(null);
+  const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [backupStatus, setBackupStatus] = useState<{
     kind: 'ok' | 'err';
     message: string;
   } | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const airportMap = useMemo(() => {
@@ -136,60 +207,105 @@ export function FlightLog({
     };
   }, [completedSessions]);
 
-  // 90-day Heatmap grid (aligned in 7-row columns, ending today)
+  // 26-week (182-day window) GitHub-style Heatmap (26 cols × 7 rows, ending on today's week)
   const heatmapData = useMemo(() => {
-    const minutesByDay = new Map<string, { minutes: number; flights: number }>();
+    const byDay = new Map<
+      string,
+      { minutes: number; flights: number; routeCounts: Map<string, number> }
+    >();
+
     for (const s of completedSessions) {
       const key = toLocalDayKey(new Date(s.completedAt || s.startedAt));
-      const prev = minutesByDay.get(key) ?? { minutes: 0, flights: 0 };
-      minutesByDay.set(key, {
-        minutes: prev.minutes + Math.max(0, s.actualDurationMin),
-        flights: prev.flights + 1,
-      });
+      let entry = byDay.get(key);
+      if (!entry) {
+        entry = { minutes: 0, flights: 0, routeCounts: new Map() };
+        byDay.set(key, entry);
+      }
+      entry.minutes += Math.max(0, s.actualDurationMin);
+      entry.flights += 1;
+      const route = `${s.originIata}→${s.destinationIata}`;
+      entry.routeCounts.set(route, (entry.routeCounts.get(route) ?? 0) + 1);
     }
 
     const today = new Date();
     today.setHours(12, 0, 0, 0);
-    const days: Array<{
-      key: string;
-      label: string;
-      minutes: number;
-      flights: number;
-      col: number;
-      row: number;
-      bucket: number;
-    }> = [];
+    const todayKey = toLocalDayKey(today);
+    const todayMs = today.getTime();
+    const todayDow = today.getDay(); // 0=Sun..6=Sat
 
-    const start = new Date(today);
-    start.setDate(start.getDate() - 89);
-    const startWeekday = start.getDay(); // 0=Sun
+    const thisWeekStart = new Date(today);
+    thisWeekStart.setDate(today.getDate() - todayDow);
 
-    for (let i = 0; i < 90; i++) {
-      const d = new Date(start);
-      d.setDate(start.getDate() + i);
-      const key = toLocalDayKey(d);
-      const entry = minutesByDay.get(key) ?? { minutes: 0, flights: 0 };
-      const offset = startWeekday + i;
-      days.push({
-        key,
-        label: formatDayHuman(d),
-        minutes: Math.round(entry.minutes),
-        flights: entry.flights,
-        col: Math.floor(offset / 7),
-        row: offset % 7,
-        bucket: getBucketIndex(entry.minutes),
-      });
+    const start = new Date(thisWeekStart);
+    start.setDate(thisWeekStart.getDate() - (HEATMAP_WEEKS - 1) * 7);
+
+    const days: HeatmapDay[] = [];
+    const byKey = new Map<string, HeatmapDay>();
+    const monthLabels: Array<{ col: number; label: string }> = [];
+    let lastMonth = -1;
+
+    for (let col = 0; col < HEATMAP_WEEKS; col++) {
+      const colDate = new Date(start);
+      colDate.setDate(start.getDate() + col * 7);
+      const colMonth = colDate.getMonth();
+      if (colMonth !== lastMonth) {
+        // Avoid crowded label at col 0 if col 1 immediately starts a new month
+        if (col === 0) {
+          const nextColDate = new Date(start);
+          nextColDate.setDate(start.getDate() + 7);
+          if (nextColDate.getMonth() === colMonth) {
+            monthLabels.push({ col, label: MONTH_ABBR[colMonth] });
+          }
+        } else {
+          monthLabels.push({ col, label: MONTH_ABBR[colMonth] });
+        }
+        lastMonth = colMonth;
+      }
+
+      for (let row = 0; row < 7; row++) {
+        const d = new Date(start);
+        d.setDate(start.getDate() + col * 7 + row);
+        if (d.getTime() > todayMs + 3600_000) continue; // omit future dates in final column
+
+        const key = toLocalDayKey(d);
+        const entry = byDay.get(key);
+        const routes: string[] = [];
+        if (entry) {
+          for (const [route, count] of entry.routeCounts.entries()) {
+            routes.push(count > 1 ? `${route} ×${count}` : route);
+          }
+        }
+
+        const dayObj: HeatmapDay = {
+          key,
+          label: formatDayShort(d),
+          minutes: entry ? Math.round(entry.minutes) : 0,
+          flights: entry ? entry.flights : 0,
+          routes,
+          col,
+          row,
+          bucket: entry ? getBucketIndex(entry.minutes) : 0,
+          isToday: key === todayKey,
+        };
+        days.push(dayObj);
+        byKey.set(key, dayObj);
+      }
     }
 
-    const numCols = days.length > 0 ? days[days.length - 1].col + 1 : 13;
-    return { days, numCols };
+    return { days, byKey, monthLabels, todayKey };
   }, [completedSessions]);
+
+  const activeDay = useMemo(() => {
+    const key = hoveredDayKey ?? selectedDayKey;
+    if (!key) return null;
+    return heatmapData.byKey.get(key) ?? null;
+  }, [hoveredDayKey, selectedDayKey, heatmapData.byKey]);
 
   // Last 8 weeks bar chart
   const weeklyData = useMemo(() => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    const dow = today.getDay(); // 0=Sun
+    const dow = today.getDay();
     const diffToMon = dow === 0 ? -6 : 1 - dow;
     const currentWeekStart = new Date(today);
     currentWeekStart.setDate(today.getDate() + diffToMon);
@@ -232,7 +348,7 @@ export function FlightLog({
       map.set(tag, (map.get(tag) ?? 0) + mins);
       total += mins;
     }
-    const items = Array.from(map.entries())
+    return Array.from(map.entries())
       .map(([tag, minutes]) => ({
         tag,
         minutes: Math.round(minutes),
@@ -240,7 +356,6 @@ export function FlightLog({
       }))
       .sort((a, b) => b.minutes - a.minutes)
       .slice(0, 6);
-    return items;
   }, [completedSessions]);
 
   // Aggregated routes for history map
@@ -298,14 +413,16 @@ export function FlightLog({
     });
   };
 
-  // Heatmap SVG dimensions
-  const cellSize = 14;
+  // Heatmap SVG layout (26 weeks × 7 days)
+  const cellSize = 15;
   const cellGap = 4;
   const step = cellSize + cellGap;
-  const hmWidth = heatmapData.numCols * step - cellGap + 24;
-  const hmHeight = 7 * step - cellGap + 4;
+  const leftAxisW = 34;
+  const topAxisH = 20;
+  const hmWidth = leftAxisW + HEATMAP_WEEKS * step - cellGap + 6;
+  const hmHeight = topAxisH + 7 * step - cellGap + 6;
 
-  // Weekly bar SVG dimensions
+  // Weekly bar SVG layout
   const barW = 28;
   const barGap = 16;
   const chartW = weeklyData.weeks.length * (barW + barGap) - barGap + 48;
@@ -421,17 +538,15 @@ export function FlightLog({
         </div>
       </div>
 
-      {/* 90-DAY HEATMAP */}
+      {/* 26-WEEK (182-DAY) ACTIVITY HEATMAP */}
       <div class="fl-panel">
         <div class="fl-panel-head">
-          <div>
-            <span class="label-board">90-Day Focus Activity</span>
-            <div class="fl-heatmap-readout mono">
-              {hoveredDay
-                ? `${hoveredDay.label} · ${hoveredDay.minutes} min · ${hoveredDay.flights} flight${
-                    hoveredDay.flights === 1 ? '' : 's'
-                  }`
-                : 'Hover a day cell to inspect focus duration'}
+          <div class="fl-hm-header-info">
+            <span class="label-board">26-Week Focus Activity · Last 182 Days</span>
+            <div class="fl-heatmap-readout mono" aria-live="polite">
+              {activeDay
+                ? formatDayReadout(activeDay)
+                : 'Hover or tap any day cell to inspect focus time and routes'}
             </div>
           </div>
 
@@ -452,50 +567,104 @@ export function FlightLog({
           <svg
             class="fl-heatmap-svg"
             viewBox={`0 0 ${hmWidth} ${hmHeight}`}
-            role="img"
-            aria-label="90-day focus duration heatmap"
+            role="group"
+            aria-label="26-week focus duration contribution heatmap"
           >
-            {['S', '', 'T', '', 'T', '', 'S'].map((lbl, r) =>
-              lbl ? (
-                <text
-                  key={r}
-                  x={2}
-                  y={r * step + 12}
-                  fontSize="9"
-                  fill="#8A93A2"
-                  fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                >
-                  {lbl}
-                </text>
-              ) : null,
-            )}
-            {heatmapData.days.map((day) => (
-              <rect
-                key={day.key}
-                x={20 + day.col * step}
-                y={2 + day.row * step}
-                width={cellSize}
-                height={cellSize}
-                rx={2}
-                fill={HEATMAP_BUCKETS[day.bucket]}
-                stroke={
-                  hoveredDay?.key === day.key ? '#F5C542' : '#242933'
-                }
-                strokeWidth={hoveredDay?.key === day.key ? 1.5 : 0.75}
-                onMouseEnter={() =>
-                  setHoveredDay({
-                    key: day.key,
-                    label: day.label,
-                    minutes: day.minutes,
-                    flights: day.flights,
-                  })
-                }
-                onMouseLeave={() => setHoveredDay(null)}
+            {/* Month Labels */}
+            {heatmapData.monthLabels.map((m) => (
+              <text
+                key={`${m.label}-${m.col}`}
+                x={leftAxisW + m.col * step}
+                y={12}
+                fontSize="10"
+                fill="#8A93A2"
+                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
               >
-                <title>{`${day.label}: ${day.minutes} min (${day.flights} flights)`}</title>
-              </rect>
+                {m.label}
+              </text>
             ))}
+
+            {/* Left Weekday Axis (Mon, Wed, Fri) */}
+            {[
+              { row: 1, label: 'Mon' },
+              { row: 3, label: 'Wed' },
+              { row: 5, label: 'Fri' },
+            ].map((axis) => (
+              <text
+                key={axis.label}
+                x={2}
+                y={topAxisH + axis.row * step + 11}
+                fontSize="9.5"
+                fill="#8A93A2"
+                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+              >
+                {axis.label}
+              </text>
+            ))}
+
+            {/* Contribution Cells */}
+            {heatmapData.days.map((day) => {
+              const isActive =
+                hoveredDayKey === day.key || selectedDayKey === day.key;
+              const strokeColor = isActive
+                ? '#F5C542'
+                : day.isToday
+                  ? '#EAECEF'
+                  : '#242933';
+              const strokeW = isActive ? 1.6 : day.isToday ? 1.4 : 0.75;
+              const label = formatDayReadout(day);
+
+              return (
+                <rect
+                  key={day.key}
+                  class="fl-hm-cell"
+                  x={leftAxisW + day.col * step}
+                  y={topAxisH + day.row * step}
+                  width={cellSize}
+                  height={cellSize}
+                  rx={2}
+                  fill={HEATMAP_BUCKETS[day.bucket]}
+                  stroke={strokeColor}
+                  strokeWidth={strokeW}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={label}
+                  aria-pressed={selectedDayKey === day.key}
+                  onMouseEnter={() => setHoveredDayKey(day.key)}
+                  onMouseLeave={() => setHoveredDayKey(null)}
+                  onFocus={() => setHoveredDayKey(day.key)}
+                  onBlur={() => setHoveredDayKey(null)}
+                  onClick={() =>
+                    setSelectedDayKey((prev) => (prev === day.key ? null : day.key))
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedDayKey((prev) => (prev === day.key ? null : day.key));
+                    }
+                  }}
+                >
+                  <title>{label}</title>
+                </rect>
+              );
+            })}
           </svg>
+        </div>
+
+        <div class="fl-hm-footer-hint">
+          <span class="fl-hm-today-key">
+            <span class="fl-hm-today-swatch" aria-hidden="true" />
+            <span class="mono">Today</span>
+          </span>
+          {selectedDayKey && (
+            <button
+              type="button"
+              class="fl-hm-clear mono"
+              onClick={() => setSelectedDayKey(null)}
+            >
+              Clear selection
+            </button>
+          )}
         </div>
       </div>
 
@@ -514,7 +683,6 @@ export function FlightLog({
               role="img"
               aria-label="Weekly focus duration bar chart"
             >
-              {/* Baseline & mid guide */}
               <line
                 x1={32}
                 y1={plotTop}
@@ -584,7 +752,7 @@ export function FlightLog({
                       rx={2}
                       fill={week.minutes > 0 ? '#F5C542' : '#242933'}
                     >
-                      <title>{`Week of ${week.label}: ${Math.round(week.minutes)} min`}</title>
+                      <title>{`Week of ${week.label}: ${formatFocusTime(week.minutes)}`}</title>
                     </rect>
                     {week.minutes > 0 && (
                       <text
@@ -630,7 +798,7 @@ export function FlightLog({
                   <div class="fl-intent-row-head">
                     <span class="fl-intent-name">{item.tag}</span>
                     <span class="fl-intent-meta mono">
-                      {item.minutes}m · {Math.round(item.pct)}%
+                      {formatFocusTime(item.minutes)} · {Math.round(item.pct)}%
                     </span>
                   </div>
                   <div class="fl-intent-track">
@@ -659,18 +827,20 @@ export function FlightLog({
         </div>
       </div>
 
-      {/* PAST BOARDING PASS ARCHIVE */}
+      {/* COLLECTIBLE STAMPED BOARDING PASS ARCHIVE */}
       <div class="fl-panel">
         <div class="fl-panel-head">
           <span class="label-board">Boarding Pass Archive</span>
-          <span class="fl-panel-hint mono">{sortedSessions.length} LOGGED</span>
+          <span class="fl-panel-hint mono">
+            {sortedSessions.length} LOGGED · SELECT A PASS TO INSPECT
+          </span>
         </div>
 
         {sortedSessions.length === 0 ? (
           <div class="fl-empty-archive">
             <div class="fl-empty-title">No flights logged yet</div>
             <p class="fl-empty-copy">
-              Book your first focus flight and tear the boarding stub to start building your flight record.
+              Book your first focus flight and tear the boarding stub to start collecting stamped boarding passes.
             </p>
           </div>
         ) : (
@@ -679,104 +849,245 @@ export function FlightLog({
               const origin = airportMap.get(session.originIata);
               const dest = airportMap.get(session.destinationIata);
               const ac = aircraftMap.get(session.aircraftId);
-              const distText =
+              const gate =
+                session.gate?.trim().toUpperCase() ||
+                deriveBoardingGate(session.originIata, session.flightNumber);
+              const distPrimary =
                 distanceUnit === 'nm'
                   ? `${Math.round(session.distanceNm).toLocaleString()} nm`
                   : `${Math.round(session.distanceKm).toLocaleString()} km`;
+              const isExpanded = expandedId === session.id;
+              const bars = buildBarcodeBars(
+                `${session.id}-${session.flightNumber}-${gate}-${session.seat}`,
+                132,
+                34,
+              );
+
               return (
                 <article
                   key={session.id}
-                  class={`fl-pass-row ${session.aborted ? 'is-aborted' : ''}`}
+                  class={`fl-pass-card ${session.aborted ? 'is-aborted' : ''} ${
+                    isExpanded ? 'is-expanded' : ''
+                  }`}
                 >
-                  <div class="fl-pass-route-col">
-                    <div class="fl-pass-codes mono">
-                      <span>{session.originIata}</span>
-                      <span class="fl-arrow" aria-hidden="true">→</span>
-                      <span>{session.destinationIata}</span>
-                    </div>
-                    <div class="fl-pass-cities">
-                      {origin?.city ?? session.originIata} to {dest?.city ?? session.destinationIata}
-                    </div>
-                  </div>
-
-                  <div class="fl-pass-meta-col">
-                    <div class="fl-meta-pair">
-                      <span class="label-board">Flight</span>
-                      <span class="fl-meta-val mono">{session.flightNumber}</span>
-                    </div>
-                    <div class="fl-meta-pair">
-                      <span class="label-board">Date</span>
-                      <span class="fl-meta-val mono">
-                        {formatShortDate(session.completedAt || session.startedAt)}
-                      </span>
-                    </div>
-                    <div class="fl-meta-pair">
-                      <span class="label-board">Duration</span>
-                      <span class="fl-meta-val mono">{Math.round(session.actualDurationMin)}m</span>
-                    </div>
-                    <div class="fl-meta-pair">
-                      <span class="label-board">Distance</span>
-                      <span class="fl-meta-val mono">{distText}</span>
-                    </div>
-                    <div class="fl-meta-pair">
-                      <span class="label-board">Aircraft</span>
-                      <span class="fl-meta-val">{ac?.shortName ?? session.aircraftId}</span>
-                    </div>
-                    <div class="fl-meta-pair">
-                      <span class="label-board">Seat / Intent</span>
-                      <span class="fl-meta-val mono">
-                        {session.seat} · {session.intentTag}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div class="fl-pass-right-col">
-                    <span
-                      class={`fl-status-pill mono ${
-                        session.aborted ? 'is-aborted' : 'is-complete'
-                      }`}
-                    >
-                      {session.aborted ? 'DIVERTED' : 'ARRIVED'}
-                    </span>
-
-                    {onDeleteSession && (
-                      confirmDeleteId === session.id ? (
-                        <div class="fl-del-confirm">
-                          <button
-                            type="button"
-                            class="fl-del-yes mono"
-                            onClick={() => {
-                              onDeleteSession(session.id);
-                              setConfirmDeleteId(null);
-                            }}
-                          >
-                            Delete
-                          </button>
-                          <button
-                            type="button"
-                            class="fl-del-no mono"
-                            onClick={() => setConfirmDeleteId(null)}
-                          >
-                            Cancel
-                          </button>
+                  <button
+                    type="button"
+                    class="fl-pass-trigger"
+                    aria-expanded={isExpanded}
+                    onClick={() => {
+                      setExpandedId((prev) => (prev === session.id ? null : session.id));
+                      setConfirmDeleteId(null);
+                    }}
+                  >
+                    {/* Main Pass Body */}
+                    <div class="fl-pass-main">
+                      <div class="fl-pass-top-bar">
+                        <div class="fl-pass-top-left">
+                          <span class="fl-pass-brand mono">FLIGHTFOCUS</span>
+                          <span class="fl-pass-flight mono">{session.flightNumber}</span>
                         </div>
-                      ) : (
-                        <button
-                          type="button"
-                          class="fl-del-btn mono"
-                          aria-label={`Delete flight ${session.flightNumber}`}
-                          onClick={() => setConfirmDeleteId(session.id)}
-                        >
-                          Remove
-                        </button>
-                      )
-                    )}
-                  </div>
+                        <span class="fl-pass-date mono">
+                          {formatShortDate(session.completedAt || session.startedAt)}
+                        </span>
+                      </div>
 
-                  {session.notes && (
-                    <div class="fl-pass-notes">
-                      <span class="label-board">Notes</span>
-                      <p class="fl-notes-text">{session.notes}</p>
+                      <div class="fl-pass-route-row">
+                        <div class="fl-pass-stop">
+                          <span class="fl-pass-iata mono">{session.originIata}</span>
+                          <span class="fl-pass-city">{origin?.city ?? session.originIata}</span>
+                        </div>
+
+                        <span class="fl-pass-arrow mono" aria-hidden="true">
+                          →
+                        </span>
+
+                        <div class="fl-pass-stop">
+                          <span class="fl-pass-iata mono">{session.destinationIata}</span>
+                          <span class="fl-pass-city">{dest?.city ?? session.destinationIata}</span>
+                        </div>
+                      </div>
+
+                      <div class="fl-pass-meta-grid">
+                        <div class="fl-meta-pair">
+                          <span class="label-board">Gate</span>
+                          <span class="fl-meta-val fl-val-amber mono">{gate}</span>
+                        </div>
+                        <div class="fl-meta-pair">
+                          <span class="label-board">Seat</span>
+                          <span class="fl-meta-val mono">{session.seat}</span>
+                        </div>
+                        <div class="fl-meta-pair">
+                          <span class="label-board">Aircraft</span>
+                          <span class="fl-meta-val">{ac?.shortName ?? session.aircraftId}</span>
+                        </div>
+                        <div class="fl-meta-pair">
+                          <span class="label-board">Intent</span>
+                          <span class="fl-meta-val">{session.intentTag}</span>
+                        </div>
+                        <div class="fl-meta-pair">
+                          <span class="label-board">Duration</span>
+                          <span class="fl-meta-val mono">
+                            {formatFocusTime(session.actualDurationMin)}
+                          </span>
+                        </div>
+                        <div class="fl-meta-pair">
+                          <span class="label-board">Distance</span>
+                          <span class="fl-meta-val mono">{distPrimary}</span>
+                        </div>
+                      </div>
+
+                      {/* Collectible Ink Stamp */}
+                      <span
+                        class={`fl-pass-stamp mono ${
+                          session.aborted ? 'is-diverted' : 'is-arrived'
+                        }`}
+                      >
+                        {session.aborted ? 'DIVERTED' : 'ARRIVED'}
+                      </span>
+                    </div>
+
+                    {/* Vertical Perforated Divider */}
+                    <div class="fl-pass-perf" aria-hidden="true">
+                      <span class="fl-pass-notch fl-pass-notch-top" />
+                      <span class="fl-pass-perf-line" />
+                      <span class="fl-pass-notch fl-pass-notch-bottom" />
+                    </div>
+
+                    {/* Mini Boarding Stub */}
+                    <div class="fl-pass-stub">
+                      <div class="fl-stub-route mono">
+                        {session.originIata}→{session.destinationIata}
+                      </div>
+                      <div class="fl-stub-pair-row">
+                        <span class="fl-stub-pair mono">
+                          <span class="fl-stub-k">GT</span> {gate}
+                        </span>
+                        <span class="fl-stub-pair mono">
+                          <span class="fl-stub-k">ST</span> {session.seat}
+                        </span>
+                      </div>
+                      <svg
+                        class="fl-stub-barcode"
+                        viewBox="0 0 132 24"
+                        preserveAspectRatio="none"
+                        aria-hidden="true"
+                      >
+                        {bars.map((bar, i) => (
+                          <rect
+                            key={i}
+                            x={bar.x}
+                            y={0}
+                            width={bar.w}
+                            height={24}
+                            fill="currentColor"
+                          />
+                        ))}
+                      </svg>
+                      <span class="fl-stub-fl mono">{session.flightNumber}</span>
+                    </div>
+                  </button>
+
+                  {/* Expanded Inspection Panel */}
+                  {isExpanded && (
+                    <div class="fl-pass-drawer">
+                      <div class="fl-drawer-grid">
+                        <div class="fl-drawer-item">
+                          <span class="label-board">Departure Airport</span>
+                          <span class="fl-drawer-val">
+                            {origin
+                              ? `${origin.name} (${origin.icao} · RWY ${origin.runway.designator})`
+                              : session.originIata}
+                          </span>
+                        </div>
+                        <div class="fl-drawer-item">
+                          <span class="label-board">Arrival Airport</span>
+                          <span class="fl-drawer-val">
+                            {dest
+                              ? `${dest.name} (${dest.icao} · RWY ${dest.runway.designator})`
+                              : session.destinationIata}
+                          </span>
+                        </div>
+                        <div class="fl-drawer-item">
+                          <span class="label-board">Departed</span>
+                          <span class="fl-drawer-val mono">{formatDateTime(session.startedAt)}</span>
+                        </div>
+                        <div class="fl-drawer-item">
+                          <span class="label-board">
+                            {session.aborted ? 'Diverted At' : 'Arrived'}
+                          </span>
+                          <span class="fl-drawer-val mono">
+                            {formatDateTime(session.completedAt || session.startedAt)}
+                          </span>
+                        </div>
+                        <div class="fl-drawer-item">
+                          <span class="label-board">Planned / Actual</span>
+                          <span class="fl-drawer-val mono">
+                            {formatFocusTime(session.plannedDurationMin)} /{' '}
+                            {formatFocusTime(session.actualDurationMin)}
+                          </span>
+                        </div>
+                        <div class="fl-drawer-item">
+                          <span class="label-board">Distance Logged</span>
+                          <span class="fl-drawer-val mono">
+                            {Math.round(session.distanceKm).toLocaleString()} km ·{' '}
+                            {Math.round(session.distanceNm).toLocaleString()} nm
+                          </span>
+                        </div>
+                      </div>
+
+                      <div class="fl-drawer-notes-row">
+                        <div class="fl-drawer-notes">
+                          <span class="label-board">Flight Notes</span>
+                          <p class="fl-notes-text">
+                            {session.notes?.trim()
+                              ? session.notes
+                              : 'No notes recorded for this flight.'}
+                          </p>
+                        </div>
+
+                        {onDeleteSession && (
+                          <div class="fl-drawer-actions">
+                            {confirmDeleteId === session.id ? (
+                              <div class="fl-del-confirm">
+                                <button
+                                  type="button"
+                                  class="fl-del-yes mono"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onDeleteSession(session.id);
+                                    setConfirmDeleteId(null);
+                                    setExpandedId(null);
+                                  }}
+                                >
+                                  Confirm Delete
+                                </button>
+                                <button
+                                  type="button"
+                                  class="fl-del-no mono"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setConfirmDeleteId(null);
+                                  }}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                class="fl-del-btn mono"
+                                aria-label={`Delete flight ${session.flightNumber}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmDeleteId(session.id);
+                                }}
+                              >
+                                Remove Pass
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
                 </article>
