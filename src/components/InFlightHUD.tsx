@@ -1,0 +1,581 @@
+import type { ComponentChildren } from 'preact';
+import { useCallback, useEffect, useState } from 'preact/hooks';
+import type {
+  ActiveFlightState,
+  Aircraft,
+  Airport,
+  FlightPhase,
+  FlightTelemetry,
+  TimeOfDayMode,
+  UserSettings,
+  WindowViewMode,
+} from '../types';
+import './InFlightHUD.css';
+
+export interface InFlightHUDProps {
+  flight: ActiveFlightState;
+  origin: Airport;
+  destination: Airport;
+  aircraft: Aircraft;
+  telemetry: FlightTelemetry;
+  settings: UserSettings;
+  onUpdateSettings: (patch: Partial<UserSettings>) => void;
+  onTogglePause: () => void;
+  onAbortFlight: () => void;
+  onCompleteAcknowledge: (notes: string) => void;
+  renderMap: (opts: { compact?: boolean }) => ComponentChildren;
+  renderWindow: (opts: { compact?: boolean }) => ComponentChildren;
+}
+
+const VIEW_MODES: Array<{ id: WindowViewMode; label: string }> = [
+  { id: 'wing', label: 'Wing' },
+  { id: 'horizon', label: 'Horizon' },
+  { id: 'split', label: 'Split' },
+  { id: 'pure', label: 'Pure' },
+];
+
+const TIME_MODES: Array<{ id: TimeOfDayMode; label: string }> = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'dawn', label: 'Dawn' },
+  { id: 'day', label: 'Day' },
+  { id: 'golden', label: 'Golden' },
+  { id: 'night', label: 'Night' },
+];
+
+const PHASE_LABELS: Record<FlightPhase, string> = {
+  BOARDING: 'BOARDING',
+  TAXI: 'TAXI',
+  TAKEOFF_CLIMB: 'CLIMB',
+  CRUISE: 'CRUISE',
+  DESCENT: 'DESCENT',
+  LANDING: 'LANDING',
+  ARRIVED: 'ARRIVED',
+};
+
+function formatCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h > 0) {
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function formatEta(timestamp: number): string {
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return '--:--';
+  const d = new Date(timestamp);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  );
+}
+
+export function InFlightHUD({
+  flight,
+  origin,
+  destination,
+  aircraft,
+  telemetry,
+  settings,
+  onUpdateSettings,
+  onTogglePause,
+  onAbortFlight,
+  onCompleteAcknowledge,
+  renderMap,
+  renderWindow,
+}: InFlightHUDProps) {
+  const [mapFull, setMapFull] = useState(false);
+  const [abortModalOpen, setAbortModalOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [arrivalNotes, setArrivalNotes] = useState(flight.plan.notes ?? '');
+
+  const isArrived = telemetry.phase === 'ARRIVED' || flight.status === 'arrived';
+  const isPaused = flight.status === 'paused' && !isArrived;
+  const viewMode = settings.lastWindowMode;
+
+  useEffect(() => {
+    const syncFullscreen = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    syncFullscreen();
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    try {
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {
+          // Ignore fullscreen exit errors
+        });
+      } else {
+        void document.documentElement.requestFullscreen?.().catch(() => {
+          // Ignore fullscreen request errors
+        });
+      }
+    } catch {
+      // Unsupported
+    }
+  }, []);
+
+  const cycleViewMode = useCallback(() => {
+    setMapFull(false);
+    const idx = VIEW_MODES.findIndex((m) => m.id === settings.lastWindowMode);
+    const next = VIEW_MODES[(idx + 1) % VIEW_MODES.length].id;
+    onUpdateSettings({ lastWindowMode: next });
+  }, [settings.lastWindowMode, onUpdateSettings]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (isEditableTarget(e.target)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === 'Escape') {
+        if (abortModalOpen) {
+          setAbortModalOpen(false);
+        }
+        return;
+      }
+
+      if (abortModalOpen || isArrived) return;
+
+      if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        onTogglePause();
+      } else if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        onUpdateSettings({ audioEnabled: !settings.audioEnabled });
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        toggleFullscreen();
+      } else if (e.key === 'w' || e.key === 'W') {
+        e.preventDefault();
+        cycleViewMode();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    abortModalOpen,
+    isArrived,
+    onTogglePause,
+    onUpdateSettings,
+    settings.audioEnabled,
+    toggleFullscreen,
+    cycleViewMode,
+  ]);
+
+  const distanceRemaining =
+    settings.distanceUnit === 'nm'
+      ? `${Math.max(0, Math.round(telemetry.distanceRemainingKm * 0.539957)).toLocaleString()} nm`
+      : `${Math.max(0, Math.round(telemetry.distanceRemainingKm)).toLocaleString()} km`;
+
+  const speedDisplay =
+    settings.distanceUnit === 'nm'
+      ? `${Math.round(telemetry.groundSpeedKts)} kts`
+      : `${Math.round(telemetry.groundSpeedKmh)} km/h`;
+
+  const altDisplay = `${Math.round(telemetry.altitudeFt).toLocaleString()} ft`;
+  const progressPct = Math.max(0, Math.min(100, telemetry.progress * 100));
+
+  const isPureMode = viewMode === 'pure' && !mapFull;
+
+  return (
+    <section
+      class={`hud-root ${isPureMode ? 'is-pure' : ''} ${isPaused ? 'is-paused' : ''}`}
+      aria-label="In-flight instrument panel"
+    >
+      {/* TOP TELEMETRY STRIP */}
+      <header class="hud-top-bar">
+        <div class="hud-identity">
+          <div class="hud-route mono">
+            <span>{origin.iata}</span>
+            <span class="hud-route-arrow" aria-hidden="true">→</span>
+            <span>{destination.iata}</span>
+          </div>
+          <div class="hud-badges">
+            <span class="hud-chip mono">{flight.plan.flightNumber}</span>
+            <span class="hud-chip mono">SEAT {flight.plan.seat}</span>
+            <span class="hud-chip">{flight.plan.intentTag}</span>
+            <span
+              class={`hud-phase-badge mono ${
+                isPaused ? 'is-paused' : isArrived ? 'is-arrived' : 'is-live'
+              }`}
+            >
+              {isPaused ? 'HOLD · PAUSED' : PHASE_LABELS[telemetry.phase]}
+            </span>
+          </div>
+        </div>
+
+        <div class="hud-countdown-block">
+          <span class="label-board">Remaining</span>
+          <div class="hud-countdown mono">{formatCountdown(telemetry.remainingMs)}</div>
+        </div>
+
+        <div class="hud-telemetry-metrics">
+          <div class="hud-metric">
+            <span class="label-board">Alt</span>
+            <span class="hud-metric-val mono">{altDisplay}</span>
+          </div>
+          <div class="hud-metric">
+            <span class="label-board">Speed</span>
+            <span class="hud-metric-val mono">{speedDisplay}</span>
+          </div>
+          <div class="hud-metric">
+            <span class="label-board">Dist Rem</span>
+            <span class="hud-metric-val mono">{distanceRemaining}</span>
+          </div>
+          <div class="hud-metric">
+            <span class="label-board">ETA</span>
+            <span class="hud-metric-val mono">{formatEta(telemetry.etaTimestamp)}</span>
+          </div>
+        </div>
+      </header>
+
+      {/* Hairline Progress Bar */}
+      <div
+        class="hud-progress-rail"
+        role="progressbar"
+        aria-label="Flight progress"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(progressPct)}
+      >
+        <div class="hud-progress-fill" style={{ width: `${progressPct.toFixed(2)}%` }} />
+      </div>
+
+      {/* MAIN VIEWPORT STAGE */}
+      <div class={`hud-stage ${mapFull ? 'is-map-full' : viewMode === 'split' ? 'is-split' : 'is-window'}`}>
+        {mapFull ? (
+          <div class="hud-map-full-wrap">
+            {renderMap({ compact: false })}
+          </div>
+        ) : viewMode === 'split' ? (
+          <div class="hud-split-grid">
+            <div class="hud-split-map">{renderMap({ compact: false })}</div>
+            <div class="hud-split-window">{renderWindow({ compact: true })}</div>
+          </div>
+        ) : (
+          <div class="hud-window-full-wrap">
+            {renderWindow({ compact: false })}
+            {!isPureMode && (
+              <div class="hud-pip-map" aria-label="Compact route map">
+                {renderMap({ compact: true })}
+                <button
+                  type="button"
+                  class="hud-pip-expand mono"
+                  onClick={() => setMapFull(true)}
+                  aria-label="Expand flight map"
+                >
+                  Expand Map
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* BOTTOM INSTRUMENT CONTROL DECK */}
+      <footer class="hud-bottom-bar">
+        {/* View Mode + Full Map */}
+        <div class="hud-control-group">
+          <div class="hud-seg-group" role="group" aria-label="View mode">
+            {VIEW_MODES.map((m) => {
+              const active = !mapFull && viewMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  class={`hud-seg-btn mono ${active ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setMapFull(false);
+                    onUpdateSettings({ lastWindowMode: m.id });
+                  }}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              class={`hud-seg-btn mono ${mapFull ? 'is-active' : ''}`}
+              aria-pressed={mapFull}
+              onClick={() => setMapFull((prev) => !prev)}
+            >
+              Map
+            </button>
+          </div>
+        </div>
+
+        {/* Time of Day */}
+        {!isPureMode && (
+          <div class="hud-control-group">
+            <div class="hud-seg-group" role="group" aria-label="Time of day">
+              {TIME_MODES.map((t) => {
+                const active = settings.timeOfDay === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    class={`hud-seg-btn mono ${active ? 'is-active' : ''}`}
+                    onClick={() => onUpdateSettings({ timeOfDay: t.id })}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Audio Controls */}
+        <div class="hud-control-group hud-audio-group">
+          <button
+            type="button"
+            class={`hud-icon-btn mono ${settings.audioEnabled ? 'is-active' : ''}`}
+            aria-label={settings.audioEnabled ? 'Mute cabin audio' : 'Unmute cabin audio'}
+            aria-pressed={settings.audioEnabled}
+            title="Mute / Unmute (M)"
+            onClick={() => onUpdateSettings({ audioEnabled: !settings.audioEnabled })}
+          >
+            {settings.audioEnabled ? (
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M2.5 6H5.5L9 3V13L5.5 10H2.5V6Z"
+                  stroke="currentColor"
+                  strokeWidth="1.3"
+                  strokeLinejoin="miter"
+                />
+                <path
+                  d="M11.5 5.5C12.5 6.5 12.5 9.5 11.5 10.5M13.5 3.5C15.2 5.5 15.2 10.5 13.5 12.5"
+                  stroke="currentColor"
+                  strokeWidth="1.2"
+                  strokeLinecap="square"
+                />
+              </svg>
+            ) : (
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M2.5 6H5.5L9 3V13L5.5 10H2.5V6Z"
+                  stroke="currentColor"
+                  strokeWidth="1.3"
+                />
+                <path
+                  d="M11.5 6L14.5 10M14.5 6L11.5 10"
+                  stroke="currentColor"
+                  strokeWidth="1.3"
+                  strokeLinecap="square"
+                />
+              </svg>
+            )}
+            <span>{settings.audioEnabled ? 'SND' : 'MUTE'}</span>
+          </button>
+
+          {!isPureMode && (
+            <>
+              <input
+                type="range"
+                class="hud-volume-slider"
+                min={0}
+                max={1}
+                step={0.05}
+                value={settings.audioVolume}
+                aria-label="Cabin audio volume"
+                onInput={(e) => {
+                  const val = Number((e.currentTarget as HTMLInputElement).value);
+                  onUpdateSettings({
+                    audioVolume: val,
+                    audioEnabled: val > 0 ? true : settings.audioEnabled,
+                  });
+                }}
+              />
+              <button
+                type="button"
+                class={`hud-chime-btn mono ${settings.chimesEnabled ? 'is-active' : ''}`}
+                aria-pressed={settings.chimesEnabled}
+                title="Toggle seatbelt chimes"
+                onClick={() => onUpdateSettings({ chimesEnabled: !settings.chimesEnabled })}
+              >
+                Chime
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* Actions: Fullscreen, Pause, Abort */}
+        <div class="hud-control-group hud-actions-group">
+          <button
+            type="button"
+            class="hud-icon-btn mono"
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            title="Fullscreen (F)"
+            onClick={toggleFullscreen}
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              {isFullscreen ? (
+                <path
+                  d="M6 2.5V6H2.5M10 2.5V6H13.5M6 13.5V10H2.5M10 13.5V10H13.5"
+                  stroke="currentColor"
+                  strokeWidth="1.3"
+                />
+              ) : (
+                <path
+                  d="M2.5 6V2.5H6M13.5 6V2.5H10M2.5 10V13.5H6M13.5 10V13.5H10"
+                  stroke="currentColor"
+                  strokeWidth="1.3"
+                />
+              )}
+            </svg>
+            <span>{isFullscreen ? 'EXIT' : 'FULL'}</span>
+          </button>
+
+          <button
+            type="button"
+            class={`hud-pause-btn mono ${isPaused ? 'is-paused' : ''}`}
+            disabled={isArrived}
+            title="Pause / Resume (Space)"
+            onClick={onTogglePause}
+          >
+            {isPaused ? 'Resume' : 'Pause'}
+          </button>
+
+          <button
+            type="button"
+            class="hud-abort-btn mono"
+            disabled={isArrived}
+            onClick={() => setAbortModalOpen(true)}
+          >
+            Abort
+          </button>
+        </div>
+      </footer>
+
+      {/* ABORT CONFIRMATION MODAL (No window.confirm) */}
+      {abortModalOpen && (
+        <div
+          class="hud-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="hud-abort-title"
+        >
+          <div class="hud-modal">
+            <div class="hud-modal-stripe is-alert" />
+            <div class="hud-modal-body">
+              <span class="label-board hud-alert-label">Flight Abort</span>
+              <h2 id="hud-abort-title" class="hud-modal-title">
+                End {flight.plan.flightNumber} early?
+              </h2>
+              <p class="hud-modal-copy">
+                You are currently {Math.round(progressPct)}% en route from {origin.city} ({origin.iata}) to{' '}
+                {destination.city} ({destination.iata}). Ending now will divert and log the session as aborted.
+              </p>
+              <div class="hud-modal-actions">
+                <button
+                  type="button"
+                  class="hud-btn-secondary mono"
+                  onClick={() => setAbortModalOpen(false)}
+                >
+                  Continue Flight
+                </button>
+                <button
+                  type="button"
+                  class="hud-btn-danger mono"
+                  onClick={() => {
+                    setAbortModalOpen(false);
+                    onAbortFlight();
+                  }}
+                >
+                  Abort &amp; Return
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ARRIVAL SUMMARY OVERLAY */}
+      {isArrived && (
+        <div
+          class="hud-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="hud-arrival-title"
+        >
+          <div class="hud-modal hud-arrival-modal">
+            <div class="hud-modal-stripe is-nominal" />
+            <div class="hud-modal-body">
+              <div class="hud-arrival-head">
+                <div>
+                  <span class="label-board hud-nominal-label">Arrived at Gate</span>
+                  <h2 id="hud-arrival-title" class="hud-modal-title">
+                    Welcome to {destination.city}
+                  </h2>
+                </div>
+                <span class="hud-arrival-iata mono">{destination.iata}</span>
+              </div>
+
+              <div class="hud-arrival-stats">
+                <div class="hud-arrival-stat">
+                  <span class="label-board">Route</span>
+                  <span class="hud-arrival-val mono">
+                    {origin.iata} → {destination.iata}
+                  </span>
+                </div>
+                <div class="hud-arrival-stat">
+                  <span class="label-board">Duration</span>
+                  <span class="hud-arrival-val mono">{flight.plan.durationMin} min</span>
+                </div>
+                <div class="hud-arrival-stat">
+                  <span class="label-board">Distance</span>
+                  <span class="hud-arrival-val mono">
+                    {settings.distanceUnit === 'nm'
+                      ? `${Math.round(telemetry.distanceTotalNm).toLocaleString()} nm`
+                      : `${Math.round(telemetry.distanceTotalKm).toLocaleString()} km`}
+                  </span>
+                </div>
+                <div class="hud-arrival-stat">
+                  <span class="label-board">Aircraft</span>
+                  <span class="hud-arrival-val">{aircraft.shortName}</span>
+                </div>
+              </div>
+
+              <label class="label-board hud-notes-label" htmlFor="hud-arrival-notes">
+                Flight Notes (Optional)
+              </label>
+              <textarea
+                id="hud-arrival-notes"
+                class="hud-notes-input"
+                rows={3}
+                placeholder="What did you finish on this flight?"
+                value={arrivalNotes}
+                onInput={(e) => setArrivalNotes((e.currentTarget as HTMLTextAreaElement).value)}
+              />
+
+              <div class="hud-modal-actions">
+                <button
+                  type="button"
+                  class="hud-btn-primary mono"
+                  onClick={() => onCompleteAcknowledge(arrivalNotes.trim())}
+                >
+                  Log Flight &amp; Disembark
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
