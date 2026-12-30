@@ -1,0 +1,275 @@
+/* AircraftSelector — Braun / Departure Board fleet picker.
+ * Matte #15181E cards, hairline #242933 borders, amber #F5C542 active accent.
+ * Strictly zero blur filters, zero neon glows.
+ */
+
+.ac-selector {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.ac-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.ac-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: var(--tracking-label);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) var(--ease-instrument),
+    color var(--dur-fast) var(--ease-instrument),
+    background-color var(--dur-fast) var(--ease-instrument);
+}
+
+.ac-filter-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.ac-filter-pill.is-active {
+  border-color: var(--accent-amber);
+  background: var(--accent-amber-soft);
+  color: var(--accent-amber);
+}
+
+.ac-filter-pill:focus-visible {
+  outline: 1.5px solid var(--accent-amber);
+  outline-offset: 2px;
+}
+
+.ac-filter-count {
+  font-size: 10px;
+  opacity: 0.72;
+}
+
+.ac-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-3);
+}
+
+.ac-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) var(--ease-instrument),
+    background-color var(--dur-fast) var(--ease-instrument);
+}
+
+.ac-card:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-surface-elevated);
+}
+
+.ac-card.is-selected {
+  border-color: var(--accent-amber);
+  background: #1A1D24;
+}
+
+.ac-card.is-selected::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--accent-amber);
+  pointer-events: none;
+}
+
+.ac-card:focus-visible {
+  outline: 1.5px solid var(--accent-amber);
+  outline-offset: 2px;
+}
+
+.ac-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.ac-category-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+  background: var(--bg-obsidian);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  line-height: 1.2;
+}
+
+.ac-card.is-selected .ac-category-badge {
+  border-color: rgba(245, 197, 66, 0.35);
+  color: var(--accent-amber);
+}
+
+.ac-engine-cue {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.ac-silhouette-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 68px;
+  margin: var(--space-1) 0;
+}
+
+.ac-silhouette-wrap svg {
+  width: 62px;
+  height: 62px;
+  display: block;
+}
+
+.ac-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ac-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.ac-short-name {
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  font-weight: 600;
+  letter-spacing: var(--tracking-tight);
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+.ac-mach-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border: 1px solid rgba(245, 197, 66, 0.45);
+  border-radius: var(--radius-xs);
+  background: var(--accent-amber-soft);
+  color: var(--accent-amber);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+}
+
+.ac-manufacturer {
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  line-height: 1.2;
+}
+
+.ac-specs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-hairline);
+}
+
+.ac-spec-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  line-height: 1.3;
+}
+
+.ac-spec-key {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: var(--tracking-label);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.ac-spec-val {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-primary);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.ac-spec-sub {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+@media (max-width: 520px) {
+  .ac-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+
+  .ac-card {
+    padding: var(--space-3);
+    gap: var(--space-2);
+  }
+
+  .ac-silhouette-wrap {
+    height: 54px;
+    margin: 0;
+  }
+
+  .ac-silhouette-wrap svg {
+    width: 50px;
+    height: 50px;
+  }
+
+  .ac-spec-sub {
+    display: none;
+  }
+
+  .ac-category-badge {
+    font-size: 9px;
+    padding: 2px 4px;
+  }
+}

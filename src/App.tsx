@@ -273,6 +273,8 @@ export function App() {
     const engine = audioRef.current;
     if (!engine) return;
 
+    engine.setAircraftProfile(activeContext.aircraft.engineType);
+
     if (activeFlight.status === 'running') {
       engine.updatePhase(phase, altitudeFt, groundSpeedKts);
     } else if (activeFlight.status === 'arrived') {
@@ -325,11 +327,16 @@ export function App() {
       void saveActiveFlight(nextFlight);
 
       // Start procedural cabin audio within the user gesture.
+      const aircraft = getAircraftById(plan.aircraftId) ?? AIRCRAFT[0];
       const engine = getAudioEngine();
       engine.setEnabled(settingsRef.current.audioEnabled);
       engine.setVolume(settingsRef.current.audioVolume);
       engine.setChimesEnabled(settingsRef.current.chimesEnabled);
+      engine.setAircraftProfile(aircraft.engineType);
       void engine.start();
+      if (settingsRef.current.chimesEnabled) {
+        engine.playSeatbeltChime(false);
+      }
     },
     [getAudioEngine, handleUpdateSettings],
   );
@@ -365,7 +372,9 @@ export function App() {
       setActiveFlight(next);
       void saveActiveFlight(next);
       if (settingsRef.current.audioEnabled) {
+        const aircraft = getAircraftById(next.plan.aircraftId) ?? AIRCRAFT[0];
         const engine = getAudioEngine();
+        engine.setAircraftProfile(aircraft.engineType);
         void engine.start();
       }
     }
@@ -403,6 +412,7 @@ export function App() {
         distanceKm,
         distanceNm,
         seat: activeFlight.plan.seat,
+        gate: activeFlight.plan.gate,
         intentTag: activeFlight.plan.intentTag,
         notes: notes.trim() || activeFlight.plan.notes?.trim() || '',
         aborted,

@@ -37,6 +37,12 @@ export interface AircraftMarkerHandle {
   update: (state: AircraftMarkerState) => void;
 }
 
+export interface AircraftSelectorProps {
+  aircraftList: Aircraft[];
+  selectedId: string;
+  onSelect: (aircraft: Aircraft) => void;
+}
+
 export interface CabinWindowProps {
   aircraft: Aircraft;
   origin: Airport;

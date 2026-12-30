@@ -1,4 +1,4 @@
-import type { FlightPhase } from '../types';
+import type { AircraftEngineType, FlightPhase } from '../types';
 
 const NOISE_BUFFER_SECONDS = 4;
 const MASTER_RAMP_SEC = 0.08;
@@ -9,7 +9,7 @@ interface PhaseAcousticTarget {
   noiseLowpassHz: number;
   engineGain: number;
   engineLowpassHz: number;
-  engineFreqHz: number;
+  engineFreqRatio: number;
 }
 
 const PHASE_TARGETS: Record<FlightPhase, PhaseAcousticTarget> = {
@@ -18,49 +18,147 @@ const PHASE_TARGETS: Record<FlightPhase, PhaseAcousticTarget> = {
     noiseLowpassHz: 320,
     engineGain: 0.015,
     engineLowpassHz: 140,
-    engineFreqHz: 62,
+    engineFreqRatio: 0.72,
   },
   TAXI: {
     noiseGain: 0.3,
     noiseLowpassHz: 380,
     engineGain: 0.045,
     engineLowpassHz: 190,
-    engineFreqHz: 74,
+    engineFreqRatio: 0.84,
   },
   TAKEOFF_CLIMB: {
     noiseGain: 0.62,
     noiseLowpassHz: 760,
     engineGain: 0.14,
     engineLowpassHz: 340,
-    engineFreqHz: 108,
+    engineFreqRatio: 1.18,
   },
   CRUISE: {
     noiseGain: 0.48,
     noiseLowpassHz: 540,
     engineGain: 0.085,
     engineLowpassHz: 240,
-    engineFreqHz: 88,
+    engineFreqRatio: 1.0,
   },
   DESCENT: {
     noiseGain: 0.42,
     noiseLowpassHz: 460,
     engineGain: 0.055,
     engineLowpassHz: 200,
-    engineFreqHz: 76,
+    engineFreqRatio: 0.88,
   },
   LANDING: {
     noiseGain: 0.56,
     noiseLowpassHz: 640,
     engineGain: 0.11,
     engineLowpassHz: 290,
-    engineFreqHz: 94,
+    engineFreqRatio: 1.04,
   },
   ARRIVED: {
     noiseGain: 0.16,
     noiseLowpassHz: 280,
     engineGain: 0.008,
     engineLowpassHz: 130,
-    engineFreqHz: 58,
+    engineFreqRatio: 0.66,
+  },
+};
+
+interface EngineAcousticProfile {
+  /** Base fundamental frequency (Hz) at CRUISE */
+  baseFreqHz: number;
+  /** Harmonic multiplier for oscillator B */
+  oscBRatio: number;
+  /** Sub-harmonic multiplier relative to baseFreqHz */
+  subRatio: number;
+  /** Airflow highpass cutoff (Hz) */
+  noiseHighpassHz: number;
+  /** Airflow lowpass multiplier relative to phase target */
+  noiseLowpassScale: number;
+  /** Airflow gain multiplier relative to phase target */
+  noiseGainScale: number;
+  /** Engine hum lowpass multiplier relative to phase target */
+  engineLowpassScale: number;
+  /** Engine hum gain multiplier relative to phase target */
+  engineGainScale: number;
+  /** Soft rhythmic propeller AM depth (0 for jets) */
+  propLfoDepth: number;
+  /** Propeller blade-pass LFO base rate (Hz) */
+  propLfoFreqHz: number;
+  /** Reference cruise speed (kts) for dynamic modulation */
+  refSpeedKts: number;
+}
+
+const ENGINE_PROFILES: Record<AircraftEngineType, EngineAcousticProfile> = {
+  // Warm mid-low twin turbofan hum (~68 Hz & ~102 Hz) + pressurized airflow
+  'twin-jet': {
+    baseFreqHz: 68,
+    oscBRatio: 1.5,
+    subRatio: 0.5,
+    noiseHighpassHz: 52,
+    noiseLowpassScale: 1.0,
+    noiseGainScale: 1.0,
+    engineLowpassScale: 1.0,
+    engineGainScale: 1.0,
+    propLfoDepth: 0,
+    propLfoFreqHz: 18,
+    refSpeedKts: 490,
+  },
+  // Deeper resonant sub-bass widebody 4-engine hum (~54 Hz, ~81 Hz + subtle harmonic beating)
+  'quad-jet': {
+    baseFreqHz: 54,
+    oscBRatio: 1.508,
+    subRatio: 0.5,
+    noiseHighpassHz: 42,
+    noiseLowpassScale: 0.9,
+    noiseGainScale: 1.06,
+    engineLowpassScale: 0.88,
+    engineGainScale: 1.18,
+    propLfoDepth: 0,
+    propLfoFreqHz: 18,
+    refSpeedKts: 500,
+  },
+  // Soft rhythmic propeller hum (~92 Hz fundamental + gentle ~18 Hz AM LFO blade-pass pulse)
+  turboprop: {
+    baseFreqHz: 92,
+    oscBRatio: 2.0,
+    subRatio: 0.5,
+    noiseHighpassHz: 60,
+    noiseLowpassScale: 0.82,
+    noiseGainScale: 0.88,
+    engineLowpassScale: 1.18,
+    engineGainScale: 1.12,
+    propLfoDepth: 0.16,
+    propLfoFreqHz: 18,
+    refSpeedKts: 320,
+  },
+  // Sleek high-altitude laminar wind rush, tighter higher-pitched air-con hiss & subtle turbine whine
+  supersonic: {
+    baseFreqHz: 112,
+    oscBRatio: 2.02,
+    subRatio: 0.5,
+    noiseHighpassHz: 115,
+    noiseLowpassScale: 1.55,
+    noiseGainScale: 1.08,
+    engineLowpassScale: 1.45,
+    engineGainScale: 0.86,
+    propLfoDepth: 0,
+    propLfoFreqHz: 18,
+    refSpeedKts: 1176,
+  },
+  // Quieter, refined executive-cabin low-pass airflow & subtle aft-engine hum
+  bizjet: {
+    baseFreqHz: 76,
+    oscBRatio: 1.5,
+    subRatio: 0.5,
+    noiseHighpassHz: 58,
+    noiseLowpassScale: 0.78,
+    noiseGainScale: 0.7,
+    engineLowpassScale: 0.82,
+    engineGainScale: 0.66,
+    propLfoDepth: 0,
+    propLfoFreqHz: 18,
+    refSpeedKts: 510,
   },
 };
 
@@ -81,7 +179,8 @@ function getAudioContextConstructor(): typeof AudioContext | null {
 /**
  * Pure Web Audio API cabin ambience synthesizer.
  * Zero external audio assets: combines filtered brown/pink airflow noise,
- * detuned low-pass twin-engine harmonic hum, and dual-tone seatbelt chimes.
+ * aircraft-specific harmonic engine profiles, gentle turboprop blade-pass AM LFO,
+ * ground runway-rumble vibration texture, and dual-tone seatbelt chimes.
  */
 export class CabinAudioEngine {
   private ctx: AudioContext | null = null;
@@ -94,10 +193,17 @@ export class CabinAudioEngine {
   private noiseLowpass: BiquadFilterNode | null = null;
   private noiseGain: GainNode | null = null;
 
+  private rumbleSource: AudioBufferSourceNode | null = null;
+  private rumbleLowpass: BiquadFilterNode | null = null;
+  private rumbleGain: GainNode | null = null;
+
   private engineOscA: OscillatorNode | null = null;
   private engineOscB: OscillatorNode | null = null;
   private engineOscSub: OscillatorNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
+  private propModGain: GainNode | null = null;
+  private propLfo: OscillatorNode | null = null;
+  private propLfoGain: GainNode | null = null;
   private engineGain: GainNode | null = null;
 
   private enabled = true;
@@ -107,6 +213,7 @@ export class CabinAudioEngine {
   private disposed = false;
   private startToken = 0;
 
+  private engineType: AircraftEngineType = 'twin-jet';
   private currentPhase: FlightPhase = 'BOARDING';
   private currentAltitudeFt = 0;
   private currentSpeedKts = 0;
@@ -196,6 +303,9 @@ export class CabinAudioEngine {
     if (!this.masterGain || !this.noiseBuffer) return;
 
     const now = ctx.currentTime;
+    const profile = ENGINE_PROFILES[this.engineType];
+    const target = PHASE_TARGETS[this.currentPhase];
+    const initFreq = profile.baseFreqHz * target.engineFreqRatio;
 
     // 1. Filtered pressurized airflow noise
     const noiseSource = ctx.createBufferSource();
@@ -204,12 +314,12 @@ export class CabinAudioEngine {
 
     const noiseHighpass = ctx.createBiquadFilter();
     noiseHighpass.type = 'highpass';
-    noiseHighpass.frequency.setValueAtTime(52, now);
+    noiseHighpass.frequency.setValueAtTime(profile.noiseHighpassHz, now);
     noiseHighpass.Q.value = 0.7;
 
     const noiseLowpass = ctx.createBiquadFilter();
     noiseLowpass.type = 'lowpass';
-    noiseLowpass.frequency.setValueAtTime(PHASE_TARGETS[this.currentPhase].noiseLowpassHz, now);
+    noiseLowpass.frequency.setValueAtTime(target.noiseLowpassHz * profile.noiseLowpassScale, now);
     noiseLowpass.Q.value = 0.55;
 
     const noiseGain = ctx.createGain();
@@ -220,24 +330,51 @@ export class CabinAudioEngine {
     noiseLowpass.connect(noiseGain);
     noiseGain.connect(this.masterGain);
 
-    // 2. Twin-engine harmonic hum (two slightly detuned fundamentals + soft sub-harmonic)
-    const target = PHASE_TARGETS[this.currentPhase];
+    // 2. Runway-rumble vibration texture (sub-60Hz low-pass filtered ground roll)
+    const rumbleSource = ctx.createBufferSource();
+    rumbleSource.buffer = this.noiseBuffer;
+    rumbleSource.loop = true;
+    rumbleSource.playbackRate.setValueAtTime(0.65, now);
+
+    const rumbleLowpass = ctx.createBiquadFilter();
+    rumbleLowpass.type = 'lowpass';
+    rumbleLowpass.frequency.setValueAtTime(58, now);
+    rumbleLowpass.Q.value = 1.4;
+
+    const rumbleGain = ctx.createGain();
+    rumbleGain.gain.setValueAtTime(0.0001, now);
+
+    rumbleSource.connect(rumbleLowpass);
+    rumbleLowpass.connect(rumbleGain);
+    rumbleGain.connect(this.masterGain);
+
+    // 3. Aircraft-profiled harmonic engine hum + optional turboprop AM LFO
     const engineOscA = ctx.createOscillator();
     engineOscA.type = 'sine';
-    engineOscA.frequency.setValueAtTime(target.engineFreqHz, now);
+    engineOscA.frequency.setValueAtTime(initFreq, now);
 
     const engineOscB = ctx.createOscillator();
     engineOscB.type = 'triangle';
-    engineOscB.frequency.setValueAtTime(target.engineFreqHz * 1.022, now);
+    engineOscB.frequency.setValueAtTime(initFreq * profile.oscBRatio, now);
 
     const engineOscSub = ctx.createOscillator();
     engineOscSub.type = 'sine';
-    engineOscSub.frequency.setValueAtTime(target.engineFreqHz * 0.5, now);
+    engineOscSub.frequency.setValueAtTime(initFreq * profile.subRatio, now);
 
     const engineFilter = ctx.createBiquadFilter();
     engineFilter.type = 'lowpass';
-    engineFilter.frequency.setValueAtTime(target.engineLowpassHz, now);
+    engineFilter.frequency.setValueAtTime(target.engineLowpassHz * profile.engineLowpassScale, now);
     engineFilter.Q.value = 0.9;
+
+    const propModGain = ctx.createGain();
+    propModGain.gain.setValueAtTime(1.0, now);
+
+    const propLfo = ctx.createOscillator();
+    propLfo.type = 'sine';
+    propLfo.frequency.setValueAtTime(profile.propLfoFreqHz, now);
+
+    const propLfoGain = ctx.createGain();
+    propLfoGain.gain.setValueAtTime(profile.propLfoDepth, now);
 
     const engineGain = ctx.createGain();
     engineGain.gain.setValueAtTime(0.0001, now);
@@ -245,23 +382,35 @@ export class CabinAudioEngine {
     engineOscA.connect(engineFilter);
     engineOscB.connect(engineFilter);
     engineOscSub.connect(engineFilter);
-    engineFilter.connect(engineGain);
+    engineFilter.connect(propModGain);
+    propLfo.connect(propLfoGain);
+    propLfoGain.connect(propModGain.gain);
+    propModGain.connect(engineGain);
     engineGain.connect(this.masterGain);
 
     noiseSource.start(now);
+    rumbleSource.start(now);
     engineOscA.start(now);
     engineOscB.start(now);
     engineOscSub.start(now);
+    propLfo.start(now);
 
     this.noiseSource = noiseSource;
     this.noiseHighpass = noiseHighpass;
     this.noiseLowpass = noiseLowpass;
     this.noiseGain = noiseGain;
 
+    this.rumbleSource = rumbleSource;
+    this.rumbleLowpass = rumbleLowpass;
+    this.rumbleGain = rumbleGain;
+
     this.engineOscA = engineOscA;
     this.engineOscB = engineOscB;
     this.engineOscSub = engineOscSub;
     this.engineFilter = engineFilter;
+    this.propModGain = propModGain;
+    this.propLfo = propLfo;
+    this.propLfoGain = propLfoGain;
     this.engineGain = engineGain;
     this.running = true;
   }
@@ -295,10 +444,17 @@ export class CabinAudioEngine {
     disconnect(this.noiseLowpass);
     disconnect(this.noiseGain);
 
+    stopAndDisconnect(this.rumbleSource);
+    disconnect(this.rumbleLowpass);
+    disconnect(this.rumbleGain);
+
     stopAndDisconnect(this.engineOscA);
     stopAndDisconnect(this.engineOscB);
     stopAndDisconnect(this.engineOscSub);
+    stopAndDisconnect(this.propLfo);
     disconnect(this.engineFilter);
+    disconnect(this.propModGain);
+    disconnect(this.propLfoGain);
     disconnect(this.engineGain);
 
     this.noiseSource = null;
@@ -306,10 +462,17 @@ export class CabinAudioEngine {
     this.noiseLowpass = null;
     this.noiseGain = null;
 
+    this.rumbleSource = null;
+    this.rumbleLowpass = null;
+    this.rumbleGain = null;
+
     this.engineOscA = null;
     this.engineOscB = null;
     this.engineOscSub = null;
     this.engineFilter = null;
+    this.propModGain = null;
+    this.propLfo = null;
+    this.propLfoGain = null;
     this.engineGain = null;
     this.running = false;
   }
@@ -330,37 +493,76 @@ export class CabinAudioEngine {
     }
   }
 
+  private computeRunwayRumbleGain(): number {
+    // Active strictly on ground roll / taxi / landing rollout; fades to zero above 1,500 ft.
+    if (this.currentAltitudeFt >= 1500) return 0;
+
+    const altFade = clamp01(1 - this.currentAltitudeFt / 1500);
+    const speedFactor = 0.55 + 0.45 * clamp01(this.currentSpeedKts / 150);
+
+    switch (this.currentPhase) {
+      case 'TAXI':
+        return 0.14 * altFade * speedFactor;
+      case 'TAKEOFF_CLIMB':
+        return 0.34 * altFade * speedFactor;
+      case 'LANDING':
+        return 0.28 * altFade * speedFactor;
+      default:
+        return 0;
+    }
+  }
+
   private applyPhaseTargets(): void {
     if (!this.ctx || !this.running) return;
     const now = this.ctx.currentTime;
     const base = PHASE_TARGETS[this.currentPhase];
+    const profile = ENGINE_PROFILES[this.engineType];
 
-    const altRatio = clamp01(this.currentAltitudeFt / 40000);
-    const speedRatio = clamp01(this.currentSpeedKts / 520);
+    const altRatio = clamp01(this.currentAltitudeFt / 42000);
+    const speedRatio = clamp01(this.currentSpeedKts / profile.refSpeedKts);
 
-    // Subtle modulation based on live altitude & speed
-    const targetNoiseGain = base.noiseGain * (0.86 + speedRatio * 0.24);
-    const targetNoiseLowpass = base.noiseLowpassHz + speedRatio * 140 - altRatio * 55;
-    const targetEngineGain = base.engineGain * (0.88 + speedRatio * 0.22);
-    const targetEngineLowpass = base.engineLowpassHz + speedRatio * 60;
-    const targetEngineFreq = base.engineFreqHz + speedRatio * 12;
+    const targetNoiseGain =
+      base.noiseGain * profile.noiseGainScale * (0.86 + speedRatio * 0.24);
+    const targetNoiseLowpass =
+      (base.noiseLowpassHz + speedRatio * 140 - altRatio * 55) * profile.noiseLowpassScale;
+    const targetEngineGain =
+      base.engineGain * profile.engineGainScale * (0.88 + speedRatio * 0.22);
+    const targetEngineLowpass =
+      (base.engineLowpassHz + speedRatio * 60) * profile.engineLowpassScale;
+    const targetEngineFreq =
+      profile.baseFreqHz * (base.engineFreqRatio + speedRatio * 0.12);
+    const targetPropLfoFreq = Math.max(
+      16,
+      Math.min(22, profile.propLfoFreqHz - 1.5 + speedRatio * 4.5),
+    );
+    const targetRumbleGain = this.computeRunwayRumbleGain();
 
     if (this.noiseGain) {
       this.noiseGain.gain.setTargetAtTime(targetNoiseGain, now, PARAM_TIME_CONSTANT_SEC);
     }
-    if (this.noiseLowpass) {
-      this.noiseLowpass.frequency.setTargetAtTime(
-        Math.max(180, Math.min(1100, targetNoiseLowpass)),
+    if (this.noiseHighpass) {
+      this.noiseHighpass.frequency.setTargetAtTime(
+        profile.noiseHighpassHz,
         now,
         PARAM_TIME_CONSTANT_SEC,
       );
+    }
+    if (this.noiseLowpass) {
+      this.noiseLowpass.frequency.setTargetAtTime(
+        Math.max(180, Math.min(1650, targetNoiseLowpass)),
+        now,
+        PARAM_TIME_CONSTANT_SEC,
+      );
+    }
+    if (this.rumbleGain) {
+      this.rumbleGain.gain.setTargetAtTime(targetRumbleGain, now, 0.28);
     }
     if (this.engineGain) {
       this.engineGain.gain.setTargetAtTime(targetEngineGain, now, PARAM_TIME_CONSTANT_SEC);
     }
     if (this.engineFilter) {
       this.engineFilter.frequency.setTargetAtTime(
-        Math.max(100, Math.min(480, targetEngineLowpass)),
+        Math.max(95, Math.min(680, targetEngineLowpass)),
         now,
         PARAM_TIME_CONSTANT_SEC,
       );
@@ -370,17 +572,23 @@ export class CabinAudioEngine {
     }
     if (this.engineOscB) {
       this.engineOscB.frequency.setTargetAtTime(
-        targetEngineFreq * 1.022,
+        targetEngineFreq * profile.oscBRatio,
         now,
         PARAM_TIME_CONSTANT_SEC,
       );
     }
     if (this.engineOscSub) {
       this.engineOscSub.frequency.setTargetAtTime(
-        targetEngineFreq * 0.5,
+        targetEngineFreq * profile.subRatio,
         now,
         PARAM_TIME_CONSTANT_SEC,
       );
+    }
+    if (this.propLfo) {
+      this.propLfo.frequency.setTargetAtTime(targetPropLfoFreq, now, PARAM_TIME_CONSTANT_SEC);
+    }
+    if (this.propLfoGain) {
+      this.propLfoGain.gain.setTargetAtTime(profile.propLfoDepth, now, PARAM_TIME_CONSTANT_SEC);
     }
   }
 
@@ -426,6 +634,13 @@ export class CabinAudioEngine {
   setChimesEnabled(enabled: boolean): void {
     this.chimesEnabled = Boolean(enabled);
     this.applyGainTargets();
+  }
+
+  setAircraftProfile(engineType: AircraftEngineType): void {
+    const next: AircraftEngineType = ENGINE_PROFILES[engineType] ? engineType : 'twin-jet';
+    if (this.engineType === next && this.running) return;
+    this.engineType = next;
+    this.applyPhaseTargets();
   }
 
   updatePhase(phase: FlightPhase, altitudeFt: number, speedKts: number): void {

@@ -17,8 +17,13 @@ export function getAirportByIata(iata: string): Airport | undefined {
   return airportsByIata.get(iata.trim().toUpperCase());
 }
 
+const AIRCRAFT_ALIASES: Record<string, string> = {
+  g650: 'g650er',
+};
+
 export function getAircraftById(id: string): Aircraft | undefined {
-  return aircraftById.get(id.trim().toLowerCase());
+  const key = id.trim().toLowerCase();
+  return aircraftById.get(AIRCRAFT_ALIASES[key] ?? key);
 }
 
 export function getAirportsByRegion(region: AirportRegion | 'ALL'): Airport[] {

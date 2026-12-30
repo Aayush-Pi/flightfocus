@@ -20,13 +20,22 @@ export interface Airport {
   runway: RunwayInfo;
 }
 
-export type WingletStyle = 'sharklet' | 'raked' | 'blended' | 'straight' | 'delta';
+export type WingletStyle = 'sharklet' | 'raked' | 'blended' | 'straight' | 'delta' | 'split-scimitar' | 'fence';
+
+export type AircraftEngineType = 'twin-jet' | 'quad-jet' | 'turboprop' | 'supersonic' | 'bizjet';
+
+export type AircraftCategory = 'Narrowbody' | 'Widebody' | 'Regional' | 'Specialty';
+
+export type TailStyle = 'conventional' | 't-tail' | 'delta';
 
 export interface Aircraft {
   id: string;
   name: string;
   shortName: string;
   manufacturer: string;
+  category: AircraftCategory;
+  engineType: AircraftEngineType;
+  tailStyle: TailStyle;
   cruiseSpeedKts: number;
   cruiseSpeedKmh: number;
   cruiseAltitudeFt: number;
