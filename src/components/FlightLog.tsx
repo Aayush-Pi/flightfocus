@@ -22,6 +22,37 @@ const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep
 const MONTH_UPPER = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'] as const;
 const GATE_CONCOURSES = ['A', 'B', 'C', 'D', 'E', 'G'] as const;
 const HEATMAP_WEEKS = 26;
+const HEATMAP_CELL_SIZE = 15;
+const HEATMAP_CELL_GAP = 4;
+const HEATMAP_STEP = HEATMAP_CELL_SIZE + HEATMAP_CELL_GAP;
+const HEATMAP_LEFT_AXIS_W = 34;
+const HEATMAP_TOP_AXIS_H = 20;
+const HEATMAP_RIGHT_PAD = 14;
+const HEATMAP_BOTTOM_PAD = 6;
+const HEATMAP_WIDTH =
+  HEATMAP_LEFT_AXIS_W + HEATMAP_WEEKS * HEATMAP_STEP - HEATMAP_CELL_GAP + HEATMAP_RIGHT_PAD;
+const HEATMAP_HEIGHT =
+  HEATMAP_TOP_AXIS_H + 7 * HEATMAP_STEP - HEATMAP_CELL_GAP + HEATMAP_BOTTOM_PAD;
+const HEATMAP_MONTH_MIN_GAP = 36;
+const HEATMAP_MONTH_LABEL_MAX_W = 24;
+
+const WEEKLY_CHART_W = 560;
+const WEEKLY_CHART_H = 220;
+const WEEKLY_PAD_LEFT = 42;
+const WEEKLY_PAD_RIGHT = 28;
+const WEEKLY_PAD_TOP = 24;
+const WEEKLY_PAD_BOTTOM = 38;
+const WEEKLY_PLOT_W = WEEKLY_CHART_W - WEEKLY_PAD_LEFT - WEEKLY_PAD_RIGHT;
+const WEEKLY_PLOT_H = WEEKLY_CHART_H - WEEKLY_PAD_TOP - WEEKLY_PAD_BOTTOM;
+const WEEKLY_PLOT_RIGHT = WEEKLY_CHART_W - WEEKLY_PAD_RIGHT;
+const WEEKLY_PLOT_BOTTOM = WEEKLY_CHART_H - WEEKLY_PAD_BOTTOM;
+
+function roundedTopBarPath(x: number, y: number, w: number, h: number, radius = 4): string {
+  if (h <= 0) return '';
+  const r = Math.min(radius, w / 2, h);
+  const bottom = y + h;
+  return `M ${x} ${bottom} L ${x} ${y + r} Q ${x} ${y} ${x + r} ${y} L ${x + w - r} ${y} Q ${x + w} ${y} ${x + w} ${y + r} L ${x + w} ${bottom} Z`;
+}
 
 function deriveBoardingGate(originIata: string, flightNumber: string): string {
   const seed = `${originIata.toUpperCase()}-${flightNumber.toUpperCase()}`;
@@ -92,7 +123,7 @@ function formatFocusTime(minutes: number): string {
 }
 
 function formatWeekLabel(weekStart: Date): string {
-  return `${MONTH_ABBR[weekStart.getMonth()]} ${weekStart.getDate()}`;
+  return `${weekStart.getDate()} ${MONTH_ABBR[weekStart.getMonth()]}`;
 }
 
 function getBucketIndex(minutes: number): number {
@@ -243,21 +274,29 @@ export function FlightLog({
     const byKey = new Map<string, HeatmapDay>();
     const monthLabels: Array<{ col: number; label: string }> = [];
     let lastMonth = -1;
+    let lastLabelX = -Infinity;
 
     for (let col = 0; col < HEATMAP_WEEKS; col++) {
       const colDate = new Date(start);
       colDate.setDate(start.getDate() + col * 7);
       const colMonth = colDate.getMonth();
       if (colMonth !== lastMonth) {
-        // Avoid crowded label at col 0 if col 1 immediately starts a new month
+        const labelX = HEATMAP_LEFT_AXIS_W + col * HEATMAP_STEP;
+        const fitsRightEdge = labelX + HEATMAP_MONTH_LABEL_MAX_W <= HEATMAP_WIDTH - 2;
+        const hasEnoughGap =
+          !Number.isFinite(lastLabelX) || labelX - lastLabelX >= HEATMAP_MONTH_MIN_GAP;
+
         if (col === 0) {
+          // Avoid crowded label at col 0 if col 1 immediately starts a new month
           const nextColDate = new Date(start);
           nextColDate.setDate(start.getDate() + 7);
-          if (nextColDate.getMonth() === colMonth) {
+          if (nextColDate.getMonth() === colMonth && fitsRightEdge) {
             monthLabels.push({ col, label: MONTH_ABBR[colMonth] });
+            lastLabelX = labelX;
           }
-        } else {
+        } else if (hasEnoughGap && fitsRightEdge) {
           monthLabels.push({ col, label: MONTH_ABBR[colMonth] });
+          lastLabelX = labelX;
         }
         lastMonth = colMonth;
       }
@@ -334,7 +373,9 @@ export function FlightLog({
       }
     }
 
-    const maxMin = Math.max(60, ...weeks.map((w) => w.minutes));
+    const rawMax = Math.max(60, ...weeks.map((w) => w.minutes));
+    const tickUnit = rawMax > 300 ? 60 : 30;
+    const maxMin = Math.ceil(rawMax / tickUnit) * tickUnit;
     return { weeks, maxMin };
   }, [completedSessions]);
 
@@ -413,23 +454,9 @@ export function FlightLog({
     });
   };
 
-  // Heatmap SVG layout (26 weeks × 7 days)
-  const cellSize = 15;
-  const cellGap = 4;
-  const step = cellSize + cellGap;
-  const leftAxisW = 34;
-  const topAxisH = 20;
-  const hmWidth = leftAxisW + HEATMAP_WEEKS * step - cellGap + 6;
-  const hmHeight = topAxisH + 7 * step - cellGap + 6;
-
-  // Weekly bar SVG layout
-  const barW = 28;
-  const barGap = 16;
-  const chartW = weeklyData.weeks.length * (barW + barGap) - barGap + 48;
-  const chartH = 148;
-  const plotTop = 18;
-  const plotBottom = 116;
-  const plotHeight = plotBottom - plotTop;
+  // Weekly bar SVG slot geometry
+  const slotW = WEEKLY_PLOT_W / weeklyData.weeks.length;
+  const barW = Math.min(28, slotW * 0.5);
 
   const distanceDisplay =
     distanceUnit === 'nm'
@@ -566,7 +593,7 @@ export function FlightLog({
         <div class="fl-heatmap-scroll">
           <svg
             class="fl-heatmap-svg"
-            viewBox={`0 0 ${hmWidth} ${hmHeight}`}
+            viewBox={`0 0 ${HEATMAP_WIDTH} ${HEATMAP_HEIGHT}`}
             role="group"
             aria-label="26-week focus duration contribution heatmap"
           >
@@ -574,11 +601,12 @@ export function FlightLog({
             {heatmapData.monthLabels.map((m) => (
               <text
                 key={`${m.label}-${m.col}`}
-                x={leftAxisW + m.col * step}
+                x={HEATMAP_LEFT_AXIS_W + m.col * HEATMAP_STEP}
                 y={12}
                 fontSize="10"
                 fill="#8A93A2"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                style={{ fontVariantNumeric: 'tabular-nums' }}
               >
                 {m.label}
               </text>
@@ -593,7 +621,7 @@ export function FlightLog({
               <text
                 key={axis.label}
                 x={2}
-                y={topAxisH + axis.row * step + 11}
+                y={HEATMAP_TOP_AXIS_H + axis.row * HEATMAP_STEP + 11}
                 fontSize="9.5"
                 fill="#8A93A2"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
@@ -618,10 +646,10 @@ export function FlightLog({
                 <rect
                   key={day.key}
                   class="fl-hm-cell"
-                  x={leftAxisW + day.col * step}
-                  y={topAxisH + day.row * step}
-                  width={cellSize}
-                  height={cellSize}
+                  x={HEATMAP_LEFT_AXIS_W + day.col * HEATMAP_STEP}
+                  y={HEATMAP_TOP_AXIS_H + day.row * HEATMAP_STEP}
+                  width={HEATMAP_CELL_SIZE}
+                  height={HEATMAP_CELL_SIZE}
                   rx={2}
                   fill={HEATMAP_BUCKETS[day.bucket]}
                   stroke={strokeColor}
@@ -679,100 +707,101 @@ export function FlightLog({
           <div class="fl-bar-chart-wrap">
             <svg
               class="fl-bar-svg"
-              viewBox={`0 0 ${chartW} ${chartH}`}
+              viewBox={`0 0 ${WEEKLY_CHART_W} ${WEEKLY_CHART_H}`}
               role="img"
               aria-label="Weekly focus duration bar chart"
             >
               <line
-                x1={32}
-                y1={plotTop}
-                x2={chartW - 4}
-                y2={plotTop}
-                stroke="#242933"
-                strokeDasharray="3 3"
+                x1={WEEKLY_PAD_LEFT}
+                y1={WEEKLY_PAD_TOP}
+                x2={WEEKLY_PLOT_RIGHT}
+                y2={WEEKLY_PAD_TOP}
+                stroke="#1E232D"
               />
               <line
-                x1={32}
-                y1={plotTop + plotHeight / 2}
-                x2={chartW - 4}
-                y2={plotTop + plotHeight / 2}
-                stroke="#242933"
-                strokeDasharray="3 3"
+                x1={WEEKLY_PAD_LEFT}
+                y1={WEEKLY_PAD_TOP + WEEKLY_PLOT_H / 2}
+                x2={WEEKLY_PLOT_RIGHT}
+                y2={WEEKLY_PAD_TOP + WEEKLY_PLOT_H / 2}
+                stroke="#1E232D"
               />
               <line
-                x1={32}
-                y1={plotBottom}
-                x2={chartW - 4}
-                y2={plotBottom}
-                stroke="#323946"
+                x1={WEEKLY_PAD_LEFT}
+                y1={WEEKLY_PLOT_BOTTOM}
+                x2={WEEKLY_PLOT_RIGHT}
+                y2={WEEKLY_PLOT_BOTTOM}
+                stroke="#2A303C"
               />
 
               <text
-                x={26}
-                y={plotTop + 3}
+                x={WEEKLY_PAD_LEFT - 8}
+                y={WEEKLY_PAD_TOP + 4}
                 textAnchor="end"
-                fontSize="9"
+                fontSize="11"
                 fill="#8A93A2"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                style={{ fontVariantNumeric: 'tabular-nums' }}
               >
                 {Math.round(weeklyData.maxMin)}
               </text>
               <text
-                x={26}
-                y={plotTop + plotHeight / 2 + 3}
+                x={WEEKLY_PAD_LEFT - 8}
+                y={WEEKLY_PAD_TOP + WEEKLY_PLOT_H / 2 + 4}
                 textAnchor="end"
-                fontSize="9"
+                fontSize="11"
                 fill="#8A93A2"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                style={{ fontVariantNumeric: 'tabular-nums' }}
               >
                 {Math.round(weeklyData.maxMin / 2)}
               </text>
               <text
-                x={26}
-                y={plotBottom + 3}
+                x={WEEKLY_PAD_LEFT - 8}
+                y={WEEKLY_PLOT_BOTTOM + 4}
                 textAnchor="end"
-                fontSize="9"
+                fontSize="11"
                 fill="#8A93A2"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                style={{ fontVariantNumeric: 'tabular-nums' }}
               >
                 0
               </text>
 
               {weeklyData.weeks.map((week, idx) => {
-                const x = 40 + idx * (barW + barGap);
-                const h = Math.max(0, (week.minutes / weeklyData.maxMin) * plotHeight);
-                const y = plotBottom - h;
+                const slotCenter = WEEKLY_PAD_LEFT + (idx + 0.5) * slotW;
+                const barX = slotCenter - barW / 2;
+                const hasData = week.minutes > 0;
+                const barH = hasData
+                  ? Math.max(3, (week.minutes / weeklyData.maxMin) * WEEKLY_PLOT_H)
+                  : 4;
+                const barY = WEEKLY_PLOT_BOTTOM - barH;
+                const barPath = roundedTopBarPath(barX, barY, barW, barH, hasData ? 4 : 2);
                 return (
-                  <g key={week.label}>
-                    <rect
-                      x={x}
-                      y={y}
-                      width={barW}
-                      height={h}
-                      rx={2}
-                      fill={week.minutes > 0 ? '#F5C542' : '#242933'}
-                    >
+                  <g key={week.startMs}>
+                    <path d={barPath} fill={hasData ? '#F5C542' : '#1D222B'}>
                       <title>{`Week of ${week.label}: ${formatFocusTime(week.minutes)}`}</title>
-                    </rect>
-                    {week.minutes > 0 && (
+                    </path>
+                    {hasData && (
                       <text
-                        x={x + barW / 2}
-                        y={y - 4}
+                        x={slotCenter}
+                        y={barY - 6}
                         textAnchor="middle"
-                        fontSize="9"
+                        fontSize="11"
                         fill="#EAECEF"
                         fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                        style={{ fontVariantNumeric: 'tabular-nums' }}
                       >
                         {Math.round(week.minutes)}
                       </text>
                     )}
                     <text
-                      x={x + barW / 2}
-                      y={plotBottom + 16}
+                      x={slotCenter}
+                      y={WEEKLY_CHART_H - 14}
                       textAnchor="middle"
-                      fontSize="9"
+                      fontSize="11"
                       fill="#8A93A2"
                       fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                      style={{ fontVariantNumeric: 'tabular-nums' }}
                     >
                       {week.label}
                     </text>
@@ -796,7 +825,7 @@ export function FlightLog({
               {intentBreakdown.map((item) => (
                 <div key={item.tag} class="fl-intent-row">
                   <div class="fl-intent-row-head">
-                    <span class="fl-intent-name">{item.tag}</span>
+                    <span class="fl-intent-name" title={item.tag}>{item.tag}</span>
                     <span class="fl-intent-meta mono">
                       {formatFocusTime(item.minutes)} · {Math.round(item.pct)}%
                     </span>

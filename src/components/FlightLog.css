@@ -116,6 +116,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  min-width: 0;
 }
 
 .fl-kpi-value {
@@ -145,6 +146,7 @@
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-md);
   padding: var(--space-5);
+  min-width: 0;
 }
 
 .fl-panel-head {
@@ -191,6 +193,8 @@
 }
 
 .fl-heatmap-scroll {
+  min-width: 0;
+  width: 100%;
   overflow-x: auto;
   padding-bottom: 6px;
   -webkit-overflow-scrolling: touch;
@@ -258,45 +262,64 @@
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
   gap: var(--space-4);
+  min-width: 0;
+}
+
+.fl-charts-grid > .fl-panel {
+  min-width: 0;
 }
 
 .fl-bar-chart-wrap {
+  min-width: 0;
+  width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .fl-bar-svg {
   width: 100%;
-  min-width: 320px;
   height: auto;
+  display: block;
 }
 
 .fl-intent-bars {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  min-width: 0;
 }
 
 .fl-intent-row {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
 }
 
 .fl-intent-row-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-3);
+  min-width: 0;
 }
 
 .fl-intent-name {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: var(--text-sm);
   color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .fl-intent-meta {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: var(--text-xs);
   color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .fl-intent-track {
@@ -809,6 +832,10 @@
 
 @media (max-width: 640px) {
   .fl-root {
+    padding: var(--space-4);
+  }
+
+  .fl-panel {
     padding: var(--space-4);
   }
 
