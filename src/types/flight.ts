@@ -100,6 +100,7 @@ export interface FlightPlan {
   aircraftId: string;
   durationMin: number;
   seat: string;
+  gate?: string;
   intentTag: string;
   flightNumber: string;
   notes?: string;
@@ -118,6 +119,7 @@ export interface FlightSession {
   distanceKm: number;
   distanceNm: number;
   seat: string;
+  gate?: string;
   intentTag: string;
   notes: string;
   aborted: boolean;

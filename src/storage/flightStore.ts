@@ -108,6 +108,12 @@ function isValidNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
+function normalizeGate(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim().toUpperCase();
+  return trimmed ? trimmed : undefined;
+}
+
 function normalizeSession(raw: unknown): FlightSession | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -128,6 +134,7 @@ function normalizeSession(raw: unknown): FlightSession | null {
   const distanceNm = isValidNumber(r.distanceNm)
     ? Math.max(0, r.distanceNm)
     : Math.round(distanceKm * 0.539957);
+  const gate = normalizeGate(r.gate);
 
   return {
     id: r.id.trim(),
@@ -146,6 +153,7 @@ function normalizeSession(raw: unknown): FlightSession | null {
     distanceKm,
     distanceNm,
     seat: typeof r.seat === 'string' && r.seat.trim() ? r.seat.trim().toUpperCase() : '12A',
+    ...(gate ? { gate } : {}),
     intentTag:
       typeof r.intentTag === 'string' && r.intentTag.trim() ? r.intentTag.trim() : 'Deep Work',
     notes: typeof r.notes === 'string' ? r.notes : '',
@@ -220,19 +228,51 @@ function mergeSettings(raw: unknown): UserSettings {
   };
 }
 
-function isValidActiveFlight(raw: unknown): raw is ActiveFlightState {
-  if (!raw || typeof raw !== 'object') return false;
+function normalizeActiveFlight(raw: unknown): ActiveFlightState | null {
+  if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
-  if (!r.plan || typeof r.plan !== 'object') return false;
+  if (!r.plan || typeof r.plan !== 'object') return null;
   const plan = r.plan as Record<string, unknown>;
-  return (
-    typeof plan.originIata === 'string' &&
-    typeof plan.destinationIata === 'string' &&
-    typeof plan.aircraftId === 'string' &&
-    isValidNumber(r.startedAt) &&
-    isValidNumber(r.totalDurationMs) &&
-    (r.status === 'running' || r.status === 'paused' || r.status === 'arrived')
-  );
+  if (
+    typeof plan.originIata !== 'string' ||
+    typeof plan.destinationIata !== 'string' ||
+    typeof plan.aircraftId !== 'string' ||
+    !isValidNumber(r.startedAt) ||
+    !isValidNumber(r.totalDurationMs) ||
+    (r.status !== 'running' && r.status !== 'paused' && r.status !== 'arrived')
+  ) {
+    return null;
+  }
+
+  const gate = normalizeGate(plan.gate);
+  const cleanPlan: ActiveFlightState['plan'] = {
+    originIata: plan.originIata.trim().toUpperCase(),
+    destinationIata: plan.destinationIata.trim().toUpperCase(),
+    aircraftId: plan.aircraftId.trim(),
+    durationMin: isValidNumber(plan.durationMin) ? Math.max(1, plan.durationMin) : 25,
+    seat: typeof plan.seat === 'string' && plan.seat.trim() ? plan.seat.trim().toUpperCase() : '12A',
+    ...(gate ? { gate } : {}),
+    intentTag:
+      typeof plan.intentTag === 'string' && plan.intentTag.trim()
+        ? plan.intentTag.trim()
+        : 'Deep Work',
+    flightNumber:
+      typeof plan.flightNumber === 'string' && plan.flightNumber.trim()
+        ? plan.flightNumber.trim()
+        : 'FF 000',
+    ...(typeof plan.notes === 'string' ? { notes: plan.notes } : {}),
+  };
+
+  return {
+    plan: cleanPlan,
+    startedAt: r.startedAt,
+    pausedAt: isValidNumber(r.pausedAt) ? r.pausedAt : null,
+    pausedAccumulatedMs: isValidNumber(r.pausedAccumulatedMs)
+      ? Math.max(0, r.pausedAccumulatedMs)
+      : 0,
+    totalDurationMs: r.totalDurationMs,
+    status: r.status,
+  };
 }
 
 async function idbGetKv<T>(db: IDBDatabase, key: string): Promise<T | undefined> {
@@ -404,24 +444,25 @@ export async function loadActiveFlight(): Promise<ActiveFlightState | null> {
     try {
       const value = await idbGetKv<unknown>(db, KEY_ACTIVE_FLIGHT);
       if (value === undefined || value === null) return null;
-      return isValidActiveFlight(value) ? value : null;
+      return normalizeActiveFlight(value);
     } catch {
       // Fallback to localStorage below
     }
   }
 
   const fallback = readLocalJson<unknown>(LS_ACTIVE_FLIGHT);
-  return isValidActiveFlight(fallback) ? fallback : null;
+  return normalizeActiveFlight(fallback);
 }
 
 export async function saveActiveFlight(state: ActiveFlightState | null): Promise<void> {
+  const clean = state === null ? null : normalizeActiveFlight(state);
   const db = await openDatabase();
   if (db) {
     try {
-      if (state === null) {
+      if (clean === null) {
         await idbDeleteKv(db, KEY_ACTIVE_FLIGHT);
       } else {
-        await idbPutKv(db, KEY_ACTIVE_FLIGHT, state);
+        await idbPutKv(db, KEY_ACTIVE_FLIGHT, clean);
       }
       return;
     } catch {
@@ -429,7 +470,7 @@ export async function saveActiveFlight(state: ActiveFlightState | null): Promise
     }
   }
 
-  writeLocalJson(LS_ACTIVE_FLIGHT, state);
+  writeLocalJson(LS_ACTIVE_FLIGHT, clean);
 }
 
 export async function exportBackupJson(): Promise<string> {
