@@ -7,7 +7,7 @@
   position: relative;
   width: 100%;
   height: 100%;
-  min-height: 260px;
+  min-height: 240px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -20,49 +20,48 @@
 }
 
 .ff-window--compact {
-  min-height: 180px;
+  min-height: 160px;
 }
 
-/* Cabin wall surround — subtly dimmed by shade level via CSS var --shade-level */
+/* Cabin wall surround — size container guarantees true aircraft window ratio at every viewport */
 .ff-window__wall {
   position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: clamp(14px, 3.8%, 34px);
+  overflow: hidden;
+  container-type: size;
+  container-name: window-wall;
   background: radial-gradient(
-    ellipse 72% 76% at 50% 50%,
-    #181C24 0%,
-    #12151B 62%,
-    #0C0E12 100%
+    ellipse 74% 78% at 50% 50%,
+    #191d25 0%,
+    #12151b 64%,
+    #0c0e12 100%
   );
-}
-
-.ff-window--compact .ff-window__wall {
-  padding: clamp(10px, 4%, 18px);
 }
 
 /* Matte ambient light tint driven by shade opening (flat opacity shift, no blur) */
 .ff-window__ambient-dim {
   position: absolute;
   inset: 0;
-  background-color: #07080A;
+  background-color: #07080a;
   pointer-events: none;
   transition: opacity var(--dur-normal) var(--ease-instrument);
 }
 
-/* Outer cabin window bezel (rounded aircraft squircle) */
+/* Outer cabin window bezel — classic rounded 4:3 aircraft squircle, never squashed or clipped */
 .ff-window__bezel {
   position: relative;
-  width: min(100%, 760px);
-  max-width: 100%;
-  max-height: 100%;
+  --win-ratio: 1.3333;
+  width: min(92cqw, calc(88cqh * var(--win-ratio)), 780px);
+  height: auto;
   aspect-ratio: 4 / 3;
-  padding: clamp(10px, 2.2%, 18px);
+  flex: 0 0 auto;
+  padding: clamp(8px, 1.9cqw, 18px);
   border-radius: 26% / 32%;
-  background: linear-gradient(160deg, #212630 0%, #151920 52%, #0F1217 100%);
-  border: 1px solid #2A303C;
+  background: linear-gradient(160deg, #222732 0%, #151920 52%, #0f1217 100%);
+  border: 1px solid #2b313e;
   display: flex;
   align-items: stretch;
   justify-content: stretch;
@@ -70,20 +69,38 @@
 }
 
 .ff-window--compact .ff-window__bezel {
-  width: auto;
-  height: 100%;
-  max-width: 100%;
-  max-height: 100%;
-  padding: 7px;
-  border-radius: 24% / 29%;
+  width: min(94cqw, calc(90cqh * var(--win-ratio)), 720px);
+  padding: clamp(6px, 1.8cqw, 12px);
+  border-radius: 24% / 30%;
+}
+
+/* Fallback for environments without container-type: size */
+@supports not (container-type: size) {
+  .ff-window__wall {
+    padding: clamp(12px, 3.5%, 30px);
+  }
+
+  .ff-window__bezel {
+    width: auto;
+    height: auto;
+    max-width: min(100%, 780px);
+    max-height: 100%;
+    padding: clamp(8px, 2.2%, 18px);
+  }
+
+  .ff-window--compact .ff-window__bezel {
+    padding: 7px;
+  }
 }
 
 /* Inner recessed bezel bevel */
 .ff-window__frame {
   position: relative;
   flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
   border-radius: 23% / 29%;
-  background-color: #0B0D10;
+  background-color: #0b0d10;
   border: 1px solid #232833;
   overflow: hidden;
   cursor: ns-resize;
@@ -91,7 +108,7 @@
 }
 
 .ff-window--compact .ff-window__frame {
-  border-radius: 21% / 26%;
+  border-radius: 21% / 27%;
 }
 
 .ff-window__canvas {
@@ -121,14 +138,14 @@
   background-image:
     repeating-linear-gradient(
       to bottom,
-      #1D222B 0px,
-      #1D222B 3px,
-      #161A22 3px,
-      #161A22 5px,
+      #1d222b 0px,
+      #1d222b 3px,
+      #161a22 3px,
+      #161a22 5px,
       #222731 5px,
       #222731 6px
     );
-  border-bottom: 2px solid #2E3542;
+  border-bottom: 2px solid #2e3542;
   pointer-events: auto;
   will-change: height;
 }
@@ -156,9 +173,10 @@
   width: 48px;
   height: 5px;
   border-radius: var(--radius-pill);
-  background-color: #2A313D;
-  border: 1px solid #3A4252;
-  transition: border-color var(--dur-fast) var(--ease-instrument),
+  background-color: #2a313d;
+  border: 1px solid #3a4252;
+  transition:
+    border-color var(--dur-fast) var(--ease-instrument),
     background-color var(--dur-fast) var(--ease-instrument);
 }
 
