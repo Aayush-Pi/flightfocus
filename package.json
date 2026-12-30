@@ -1,0 +1,26 @@
+{
+  "name": "flightfocus",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+    "typecheck": "tsc --noEmit",
+    "launch": "./start.sh"
+  },
+  "dependencies": {
+    "d3-geo": "^3.1.2",
+    "preact": "^11.3.0",
+    "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "@types/d3-geo": "^3.1.1",
+    "@types/topojson-client": "^3.1.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
