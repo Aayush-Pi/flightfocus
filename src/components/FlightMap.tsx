@@ -604,6 +604,7 @@ export function FlightMap({
 
   const [isFollowing, setIsFollowing] = useState(true);
   const [transponderOpen, setTransponderOpen] = useState(false);
+  const [webglError, setWebglError] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(
     () => typeof navigator !== 'undefined' && navigator.onLine === false,
   );
@@ -936,19 +937,25 @@ export function FlightMap({
     offlineFallbackActiveRef.current = startOffline;
     currentStyleIdRef.current = initProps.activeStyle;
 
-    const map = new MapLibreMap({
-      container: host,
-      style: resolveStyleInput(initProps.activeStyle, startOffline),
-      center: initCenter,
-      zoom: initProps.telemetry ? (initProps.compact ? 2.5 : 4.2) : initProps.compact ? 1.0 : 1.6,
-      pitch: initProps.mode === 'globe' && initProps.telemetry && !initProps.compact ? 38 : 0,
-      bearing: 0,
-      interactive: initProps.interactive && !initProps.compact,
-      attributionControl: false,
-      pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
-      maxTileCacheSize: 40,
-      fadeDuration: 150,
-    });
+    let map: MapLibreMap;
+    try {
+      map = new MapLibreMap({
+        container: host,
+        style: resolveStyleInput(initProps.activeStyle, startOffline),
+        center: initCenter,
+        zoom: initProps.telemetry ? (initProps.compact ? 2.5 : 4.2) : initProps.compact ? 1.0 : 1.6,
+        pitch: initProps.mode === 'globe' && initProps.telemetry && !initProps.compact ? 38 : 0,
+        bearing: 0,
+        interactive: initProps.interactive && !initProps.compact,
+        attributionControl: false,
+        pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
+        maxTileCacheSize: 40,
+        fadeDuration: 150,
+      });
+    } catch (err) {
+      setWebglError(err instanceof Error ? err.message : 'WebGL initialization failed');
+      return;
+    }
 
     if (!initProps.compact) {
       map.addControl(new AttributionControl({ compact: true }), 'bottom-right');
@@ -1183,7 +1190,14 @@ export function FlightMap({
     >
       <div ref={mapHostRef} class="ff-map__viewport" />
 
-      {!compact && isOffline && (
+      {webglError && (
+        <div class="ff-map__offline" role="status" aria-live="polite">
+          <span class="ff-map__offline-dot" aria-hidden="true" />
+          <span>WebGL map unavailable ({webglError}); Cabin Window &amp; telemetry remain active</span>
+        </div>
+      )}
+
+      {!compact && !webglError && isOffline && (
         <div class="ff-map__offline" role="status" aria-live="polite">
           <span class="ff-map__offline-dot" aria-hidden="true" />
           <span>Offline — map tiles unavailable; flight telemetry &amp; routes remain active</span>

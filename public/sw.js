@@ -1,6 +1,6 @@
-/* FlightFocus offline cache-first service worker */
-const CACHE_NAME = 'flightfocus-v1';
-const PRECACHE_URLS = ['/', '/index.html', '/manifest.json', '/icon.svg'];
+/* FlightFocus service worker: network-first for HTML, cache-first for hashed assets */
+const CACHE_NAME = 'flightfocus-v2';
+const PRECACHE_URLS = ['/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -33,25 +33,23 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  if (request.mode === 'navigate') {
+  // Network-first for HTML navigations so rebuilt asset hashes never 404 from stale cache.
+  if (request.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
     event.respondWith(
-      caches.match('/index.html').then(
-        (cached) =>
-          cached ||
-          fetch(request)
-            .then((response) => {
-              if (response && response.ok) {
-                const clone = response.clone();
-                caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone));
-              }
-              return response;
-            })
-            .catch(() => caches.match('/index.html')),
-      ),
+      fetch(request)
+        .then((response) => {
+          if (response && response.ok) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone));
+          }
+          return response;
+        })
+        .catch(() => caches.match('/index.html')),
     );
     return;
   }
 
+  // Cache-first for immutable hashed assets and static files.
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) return cached;
