@@ -38,11 +38,11 @@ const MIN_DURATION = 5;
 const MAX_DURATION = 180;
 const STEP_DURATION = 5;
 const QUICK_PRESETS = [25, 45, 60, 90, 120] as const;
-const REGION_FILTERS: Array<'ALL' | AirportRegion> = ['ALL', 'IN', 'EU', 'US', 'GLOBAL'];
+const REGION_FILTERS: ReadonlyArray<'ALL' | AirportRegion> = ['ALL', 'IN', 'EU', 'US', 'GLOBAL'];
 const BASE_INTENT_TAGS = ['Coding', 'Study', 'Reading', 'Deep Work', 'Writing'] as const;
 const GATE_CONCOURSES = ['A', 'B', 'C', 'D', 'E', 'G'] as const;
 const BOARDING_ANIM_MS = 420;
-const TEAR_THRESHOLD = 0.65;
+const TEAR_THRESHOLD = 0.6;
 
 function snapDuration(min: number): number {
   const clamped = Math.max(MIN_DURATION, Math.min(MAX_DURATION, min));
@@ -65,6 +65,37 @@ function parseSeat(seat: string, aircraft: Aircraft): { row: number; col: string
   return { row, col };
 }
 
+function getAisleAfterIndices(cols: string[]): Set<number> {
+  const set = new Set<number>();
+  if (cols.length === 2) {
+    set.add(0);
+  } else if (cols.length === 4) {
+    set.add(1);
+  } else if (cols.length === 6) {
+    set.add(2);
+  } else if (cols.length === 9) {
+    set.add(2);
+    set.add(5);
+  } else if (cols.length >= 10) {
+    set.add(2);
+    set.add(6);
+  } else if (cols.length > 2) {
+    set.add(Math.floor(cols.length / 2) - 1);
+  }
+  return set;
+}
+
+function getSeatPosition(
+  col: string,
+  cols: string[],
+  aisleAfter: Set<number>,
+): 'WINDOW' | 'AISLE' | 'MIDDLE' {
+  const idx = cols.indexOf(col);
+  if (idx === 0 || idx === cols.length - 1) return 'WINDOW';
+  if (aisleAfter.has(idx) || aisleAfter.has(idx - 1)) return 'AISLE';
+  return 'MIDDLE';
+}
+
 function formatDurationHuman(minutes: number): string {
   const rounded = Math.max(1, Math.round(minutes));
   const h = Math.floor(rounded / 60);
@@ -72,6 +103,15 @@ function formatDurationHuman(minutes: number): string {
   if (h === 0) return `${m}m`;
   if (m === 0) return `${h}h`;
   return `${h}h ${String(m).padStart(2, '0')}m`;
+}
+
+function formatDurationCompact(minutes: number): string {
+  const rounded = Math.max(1, Math.round(minutes));
+  const h = Math.floor(rounded / 60);
+  const m = rounded % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h${String(m).padStart(2, '0')}m`;
 }
 
 function deriveBoardingGate(originIata: string, flightNumber: string, offset = 0): string {
@@ -94,7 +134,11 @@ function sanitizeGateInput(raw: string): string {
     .slice(0, 4);
 }
 
-function buildBarcodeBars(seed: string, totalWidth = 220, maxBars = 58): Array<{ x: number; w: number }> {
+function buildBarcodeBars(
+  seed: string,
+  totalWidth = 260,
+  maxBars = 72,
+): Array<{ x: number; w: number }> {
   let hash = 2166136261;
   for (let i = 0; i < seed.length; i++) {
     hash ^= seed.charCodeAt(i);
@@ -149,142 +193,173 @@ function formatDateBoard(): string {
   return `${day} ${month}`;
 }
 
-interface AirportPickerProps {
-  id: string;
-  label: string;
-  selected: Airport | undefined;
-  airports: Airport[];
+interface AirportPickerModalProps {
+  title: string;
+  selectedIata?: string;
   excludeIata?: string;
+  airports: Airport[];
   onSelect: (iata: string) => void;
+  onClose: () => void;
 }
 
-function AirportPicker({
-  id,
-  label,
-  selected,
-  airports,
+function AirportPickerModal({
+  title,
+  selectedIata,
   excludeIata,
+  airports,
   onSelect,
-}: AirportPickerProps) {
-  const [open, setOpen] = useState(false);
+  onClose,
+}: AirportPickerModalProps) {
+  const [regionFilter, setRegionFilter] = useState<'ALL' | AirportRegion>('ALL');
   const [query, setQuery] = useState('');
-  const wrapperRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!open) return;
-    const handleOutside = (e: MouseEvent) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
-        setOpen(false);
-        setQuery('');
+    requestAnimationFrame(() => inputRef.current?.focus());
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
       }
     };
-    document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, [open]);
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [onClose]);
+
+  const counts = useMemo(() => {
+    const map: Record<'ALL' | AirportRegion, number> = {
+      ALL: 0,
+      IN: 0,
+      EU: 0,
+      US: 0,
+      GLOBAL: 0,
+    };
+    for (const a of airports) {
+      if (excludeIata && a.iata === excludeIata) continue;
+      map.ALL += 1;
+      map[a.region] += 1;
+    }
+    return map;
+  }, [airports, excludeIata]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return airports
-      .filter((a) => {
-        if (excludeIata && a.iata === excludeIata) return false;
-        if (!q) return true;
-        return (
-          a.iata.toLowerCase().includes(q) ||
-          a.icao.toLowerCase().includes(q) ||
-          a.city.toLowerCase().includes(q) ||
-          a.country.toLowerCase().includes(q) ||
-          a.name.toLowerCase().includes(q)
-        );
-      })
-      .slice(0, 40);
-  }, [airports, query, excludeIata]);
-
-  const openPicker = () => {
-    setOpen(true);
-    setQuery('');
-    requestAnimationFrame(() => inputRef.current?.focus());
-  };
+    return airports.filter((a) => {
+      if (excludeIata && a.iata === excludeIata) return false;
+      if (regionFilter !== 'ALL' && a.region !== regionFilter) return false;
+      if (!q) return true;
+      return (
+        a.iata.toLowerCase().includes(q) ||
+        a.icao.toLowerCase().includes(q) ||
+        a.city.toLowerCase().includes(q) ||
+        a.country.toLowerCase().includes(q) ||
+        a.name.toLowerCase().includes(q)
+      );
+    });
+  }, [airports, excludeIata, regionFilter, query]);
 
   return (
-    <div class="bf-airport-picker" ref={wrapperRef}>
-      <label class="label-board bf-field-label" htmlFor={id}>
-        {label}
-      </label>
-      <button
-        id={id}
-        type="button"
-        class={`bf-airport-trigger ${open ? 'is-open' : ''}`}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        onClick={() => (open ? setOpen(false) : openPicker())}
-      >
-        <span class="bf-airport-iata mono">{selected?.iata ?? '---'}</span>
-        <span class="bf-airport-meta">
-          <span class="bf-airport-city">{selected?.city ?? 'Select airport'}</span>
-          <span class="bf-airport-sub">
-            {selected ? `${selected.country} · ${selected.icao}` : 'Search by code or city'}
-          </span>
-        </span>
-      </button>
-
-      {open && (
-        <div class="bf-airport-dropdown" role="listbox" aria-label={`${label} options`}>
-          <div class="bf-airport-search-wrap">
-            <input
-              ref={inputRef}
-              type="text"
-              class="bf-airport-search"
-              placeholder="Code, city, or country..."
-              value={query}
-              onInput={(e) => setQuery((e.currentTarget as HTMLInputElement).value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setOpen(false);
-                  setQuery('');
-                } else if (e.key === 'Enter' && filtered.length > 0) {
-                  e.preventDefault();
-                  onSelect(filtered[0].iata);
-                  setOpen(false);
-                  setQuery('');
-                }
-              }}
-            />
+    <div
+      class="bf-modal-backdrop"
+      role="presentation"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div class="bf-modal bf-airport-modal" role="dialog" aria-modal="true" aria-label={title}>
+        <div class="bf-modal-head">
+          <div class="bf-modal-title-group">
+            <span class="bf-modal-title mono">{title}</span>
+            <span class="bf-modal-count mono">{filtered.length} AIRPORTS</span>
           </div>
-          <div class="bf-airport-list">
-            {filtered.length === 0 ? (
-              <div class="bf-airport-empty">No matching airports</div>
-            ) : (
-              filtered.map((airport) => {
-                const isSelected = airport.iata === selected?.iata;
-                return (
-                  <button
-                    key={airport.iata}
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    class={`bf-airport-option ${isSelected ? 'is-selected' : ''}`}
-                    onClick={() => {
-                      onSelect(airport.iata);
-                      setOpen(false);
-                      setQuery('');
-                    }}
-                  >
-                    <span class="bf-option-iata mono">{airport.iata}</span>
-                    <span class="bf-option-text">
-                      <span class="bf-option-city">
-                        {airport.city}, {airport.country}
-                      </span>
-                      <span class="bf-option-name">{airport.name}</span>
-                    </span>
-                    <span class="bf-option-region mono">{airport.region}</span>
-                  </button>
-                );
-              })
-            )}
+          <button
+            type="button"
+            class="bf-modal-close mono"
+            aria-label="Close airport picker"
+            onClick={onClose}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M3.5 3.5L12.5 12.5M12.5 3.5L3.5 12.5"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="square"
+              />
+            </svg>
+          </button>
+        </div>
+
+        <div class="bf-airport-controls">
+          <input
+            ref={inputRef}
+            type="text"
+            class="bf-airport-search"
+            placeholder="Search IATA, ICAO, city, or country..."
+            value={query}
+            onInput={(e) => setQuery((e.currentTarget as HTMLInputElement).value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && filtered.length > 0) {
+                e.preventDefault();
+                onSelect(filtered[0].iata);
+                onClose();
+              }
+            }}
+          />
+
+          <div class="bf-region-bar" role="tablist" aria-label="Filter airports by region">
+            {REGION_FILTERS.map((region) => {
+              const active = regionFilter === region;
+              return (
+                <button
+                  key={region}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  class={`bf-region-btn mono ${active ? 'is-active' : ''}`}
+                  onClick={() => setRegionFilter(region)}
+                >
+                  <span>{region}</span>
+                  <span class="bf-region-count">{counts[region]}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
-      )}
+
+        <div class="bf-airport-list" role="listbox" aria-label={`${title} list`}>
+          {filtered.length === 0 ? (
+            <div class="bf-airport-empty mono">No matching airports</div>
+          ) : (
+            filtered.map((airport) => {
+              const isSelected = airport.iata === selectedIata;
+              return (
+                <button
+                  key={airport.iata}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  class={`bf-airport-option ${isSelected ? 'is-selected' : ''}`}
+                  onClick={() => {
+                    onSelect(airport.iata);
+                    onClose();
+                  }}
+                >
+                  <span class="bf-option-iata mono">{airport.iata}</span>
+                  <span class="bf-option-text">
+                    <span class="bf-option-city">
+                      {airport.city}, {airport.country}
+                    </span>
+                    <span class="bf-option-name">
+                      {airport.icao} · {airport.name}
+                    </span>
+                  </span>
+                  <span class="bf-option-region mono">{airport.region}</span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -306,7 +381,6 @@ export function BookFlight({
   const [durationMin, setDurationMin] = useState<number>(() =>
     snapDuration(settings.defaultDurationMin),
   );
-  const [regionFilter, setRegionFilter] = useState<'ALL' | AirportRegion>('ALL');
   const [aircraftId, setAircraftId] = useState<string>(initialAircraft?.id ?? 'a320neo');
 
   const [originIata, setOriginIata] = useState<string>(() => {
@@ -317,12 +391,21 @@ export function BookFlight({
   const [destinationIata, setDestinationIata] = useState<string>(() => {
     const origin = airports.find((a) => a.iata === settings.homeAirportIata) ?? airports[0];
     if (!origin || !initialAircraft) return airports[1]?.iata ?? 'DEL';
-    const recs = getRecommendations(origin.iata, snapDuration(settings.defaultDurationMin), initialAircraft);
+    const recs = getRecommendations(
+      origin.iata,
+      snapDuration(settings.defaultDurationMin),
+      initialAircraft,
+    );
     const firstValid = recs.find((r) => r.destination.iata !== origin.iata);
     if (firstValid) return firstValid.destination.iata;
     const other = airports.find((a) => a.iata !== origin.iata);
     return other?.iata ?? origin.iata;
   });
+
+  const [activeAirportPicker, setActiveAirportPicker] = useState<'origin' | 'destination' | null>(
+    null,
+  );
+  const [seatMapOpen, setSeatMapOpen] = useState(false);
 
   const [seat, setSeat] = useState<string>(settings.defaultSeat || '12A');
   const [seatWindowStart, setSeatWindowStart] = useState<number>(10);
@@ -349,9 +432,10 @@ export function BookFlight({
   });
   const detachTimerRef = useRef<number | null>(null);
 
-  // Scrubber refs
+  // Scrubber & trigger refs
   const scrubberRef = useRef<HTMLDivElement>(null);
   const isScrubbingRef = useRef(false);
+  const seatTriggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     return () => {
@@ -360,6 +444,20 @@ export function BookFlight({
       }
     };
   }, []);
+
+  // Close seat map popover on Escape
+  useEffect(() => {
+    if (!seatMapOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSeatMapOpen(false);
+        requestAnimationFrame(() => seatTriggerRef.current?.focus());
+      }
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [seatMapOpen]);
 
   // Reset custom gate whenever route changes
   useEffect(() => {
@@ -384,12 +482,6 @@ export function BookFlight({
     [airports, destinationIata],
   );
 
-  const filteredAirports = useMemo(() => {
-    if (regionFilter === 'ALL') return airports;
-    const inRegion = airports.filter((a) => a.region === regionFilter);
-    return inRegion.length > 0 ? inRegion : airports;
-  }, [airports, regionFilter]);
-
   // Keep seat valid when aircraft changes
   const parsedSeat = useMemo(() => {
     if (!aircraft) return { row: 12, col: 'A' };
@@ -402,11 +494,28 @@ export function BookFlight({
     if (valid !== seat) {
       setSeat(valid);
     }
-    const maxStart = Math.max(1, aircraft.typicalRows - 4);
-    if (parsedSeat.row < seatWindowStart || parsedSeat.row > seatWindowStart + 4) {
+    const maxStart = Math.max(1, aircraft.typicalRows - 5);
+    if (parsedSeat.row < seatWindowStart || parsedSeat.row > seatWindowStart + 5) {
       setSeatWindowStart(Math.max(1, Math.min(maxStart, parsedSeat.row - 2)));
     }
   }, [aircraft, parsedSeat.row, parsedSeat.col, seat, seatWindowStart]);
+
+  const seatCols = useMemo(
+    () => (aircraft?.seatColumns?.length ? aircraft.seatColumns : ['A', 'B', 'C', 'D', 'E', 'F']),
+    [aircraft?.seatColumns],
+  );
+
+  const aisleAfterSet = useMemo(() => getAisleAfterIndices(seatCols), [seatCols]);
+
+  const seatPosition = useMemo(
+    () => getSeatPosition(parsedSeat.col, seatCols, aisleAfterSet),
+    [parsedSeat.col, seatCols, aisleAfterSet],
+  );
+
+  const aisleCols = useMemo(
+    () => seatCols.filter((c) => getSeatPosition(c, seatCols, aisleAfterSet) === 'AISLE'),
+    [seatCols, aisleAfterSet],
+  );
 
   const routeStats = useMemo(() => {
     if (!origin || !destination || !aircraft) {
@@ -420,7 +529,7 @@ export function BookFlight({
 
   const recommendations = useMemo(() => {
     if (!origin || !aircraft) return [];
-    return getRecommendations(origin.iata, durationMin, aircraft).slice(0, 6);
+    return getRecommendations(origin.iata, durationMin, aircraft).slice(0, 3);
   }, [origin, durationMin, aircraft, getRecommendations]);
 
   const flightNumber = useMemo(() => {
@@ -448,8 +557,8 @@ export function BookFlight({
   const barcodeBars = useMemo(() => {
     return buildBarcodeBars(
       `${flightNumber}-${origin?.iata ?? ''}-${destination?.iata ?? ''}-${gate}-${seat}`,
-      180,
-      46,
+      260,
+      72,
     );
   }, [flightNumber, origin?.iata, destination?.iata, gate, seat]);
 
@@ -539,6 +648,21 @@ export function BookFlight({
     onUpdateSettings({ defaultSeat: nextSeat });
   };
 
+  const handleQuickWindow = () => {
+    const firstWin = seatCols[0];
+    const lastWin = seatCols[seatCols.length - 1];
+    const nextCol = parsedSeat.col === firstWin && lastWin !== firstWin ? lastWin : firstWin;
+    handleSelectSeat(formatSeatLabel(parsedSeat.row, nextCol));
+  };
+
+  const handleQuickAisle = () => {
+    if (aisleCols.length === 0) return;
+    const currentIdx = aisleCols.indexOf(parsedSeat.col);
+    const nextCol =
+      currentIdx >= 0 ? aisleCols[(currentIdx + 1) % aisleCols.length] : aisleCols[0];
+    handleSelectSeat(formatSeatLabel(parsedSeat.row, nextCol));
+  };
+
   const handleAddCustomTag = () => {
     const cleaned = newTagDraft.trim().slice(0, 20);
     if (!cleaned) {
@@ -621,7 +745,7 @@ export function BookFlight({
     }, BOARDING_ANIM_MS);
   };
 
-  // Tear-stub pointer handling (supports dragging downward along perforation OR pulling right, plus click)
+  // Tear-stub pointer handling (horizontal perforation: drag downward OR rightward, or click)
   const handleStubPointerDown = (e: PointerEvent) => {
     if (!canDepart || isBoarding || e.button > 0) return;
     setIsDraggingTear(true);
@@ -639,9 +763,8 @@ export function BookFlight({
     const dx = e.clientX - tearStartRef.current.x;
     const dy = e.clientY - tearStartRef.current.y;
     const moved = Math.hypot(dx, dy);
-    // Tear naturally either downward along the perforation or rightward off the pass
-    const tearDistance = Math.max(0, dy, dx * 0.9);
-    const progress = Math.max(0, Math.min(1, tearDistance / 110));
+    const tearDistance = Math.max(0, dy * 1.1, dx * 0.85);
+    const progress = Math.max(0, Math.min(1, tearDistance / 96));
     tearStartRef.current.moved = Math.max(tearStartRef.current.moved, moved);
     tearStartRef.current.progress = progress;
     setTearProgress(progress);
@@ -690,29 +813,21 @@ export function BookFlight({
 
   const visibleRows = useMemo(() => {
     const maxRow = aircraft?.typicalRows ?? 28;
-    const start = Math.max(1, Math.min(Math.max(1, maxRow - 4), seatWindowStart));
+    const count = Math.min(6, maxRow);
+    const start = Math.max(1, Math.min(Math.max(1, maxRow - count + 1), seatWindowStart));
     const rows: number[] = [];
-    for (let r = start; r < Math.min(maxRow + 1, start + 5); r++) {
+    for (let r = start; r < start + count && r <= maxRow; r++) {
       rows.push(r);
     }
     return rows;
   }, [aircraft?.typicalRows, seatWindowStart]);
 
-  const aisleAfterIndex = useMemo(() => {
-    const cols = aircraft?.seatColumns ?? [];
-    if (cols.length >= 6) return Math.floor(cols.length / 2) - 1;
-    if (cols.length === 4) return 1;
-    return -1;
-  }, [aircraft?.seatColumns]);
-
-  const seatCols = aircraft?.seatColumns ?? ['A', 'B', 'C', 'D', 'E', 'F'];
-
   const stubInlineStyle = isBoarding
     ? undefined
     : tearProgress > 0
       ? {
-          transform: `translate(${(tearProgress * 12).toFixed(1)}px, ${(tearProgress * 22).toFixed(1)}px) rotate(${(tearProgress * 5.2).toFixed(2)}deg)`,
-          opacity: `${(1 - tearProgress * 0.2).toFixed(2)}`,
+          transform: `translate(${(tearProgress * 8).toFixed(1)}px, ${(tearProgress * 22).toFixed(1)}px) rotate(${(tearProgress * 3.2).toFixed(2)}deg)`,
+          opacity: `${(1 - tearProgress * 0.22).toFixed(2)}`,
           transition: 'none',
         }
       : undefined;
@@ -720,319 +835,323 @@ export function BookFlight({
   return (
     <section class="bf-root" aria-label="Book a focus flight">
       <div class="bf-desk">
-        {/* 1. DURATION SCRUBBER */}
-        <div class="bf-panel">
-          <div class="bf-panel-head">
-            <div>
-              <span class="label-board">01 · Flight Duration</span>
-              <div class="bf-duration-readout">
-                <span class="bf-duration-value mono">{durationMin}</span>
-                <span class="bf-duration-unit mono">MIN</span>
-                <span class="bf-duration-human mono">({formatDurationHuman(durationMin)})</span>
-              </div>
+        {/* LEFT COLUMN (~58%): 4 Compact Instrument Rows */}
+        <div class="bf-controls">
+          {/* ROW 1: ROUTE BAR + SLIM META & SUGGESTED ROUTES */}
+          <div class="bf-card bf-card-route">
+            <div class="bf-card-head">
+              <span class="label-board">01 · Route</span>
+              <span class="bf-card-hint mono">{airports.length} AIRPORTS</span>
             </div>
-            <div class="bf-presets" role="group" aria-label="Duration presets">
-              {QUICK_PRESETS.map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  class={`bf-preset-btn mono ${durationMin === preset ? 'is-active' : ''}`}
-                  onClick={() => handleSelectDurationPreset(preset)}
+
+            <div class="bf-route-bar">
+              <button
+                type="button"
+                class="bf-airport-trigger"
+                aria-haspopup="dialog"
+                aria-expanded={activeAirportPicker === 'origin'}
+                aria-label={`Origin airport ${origin?.iata ?? ''} ${origin?.city ?? ''}. Click to change.`}
+                onClick={() => setActiveAirportPicker('origin')}
+              >
+                <span class="bf-airport-iata mono">{origin?.iata ?? '---'}</span>
+                <span class="bf-airport-city">{origin?.city ?? 'Origin'}</span>
+                <svg
+                  class="bf-chevron"
+                  width="13"
+                  height="13"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
                 >
-                  {preset}m
-                </button>
-              ))}
-            </div>
-          </div>
+                  <path
+                    d="M4 6L8 10L12 6"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="square"
+                  />
+                </svg>
+              </button>
 
-          <div
-            ref={scrubberRef}
-            class="bf-scrubber"
-            role="slider"
-            tabIndex={0}
-            aria-label="Flight duration in minutes"
-            aria-valuemin={MIN_DURATION}
-            aria-valuemax={MAX_DURATION}
-            aria-valuenow={durationMin}
-            aria-valuetext={`${durationMin} minutes`}
-            onPointerDown={handleScrubberPointerDown}
-            onPointerMove={handleScrubberPointerMove}
-            onPointerUp={handleScrubberPointerUp}
-            onPointerCancel={handleScrubberPointerUp}
-            onKeyDown={handleScrubberKeyDown}
-          >
-            <div class="bf-scrubber-rail">
-              <div
-                class="bf-scrubber-fill"
-                style={{ width: `${(scrubberRatio * 100).toFixed(3)}%` }}
-              />
-            </div>
+              <button
+                type="button"
+                class="bf-swap-btn"
+                title="Swap origin and destination"
+                aria-label="Swap origin and destination"
+                onClick={handleSwapRoute}
+              >
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M3 5.5H12.5M12.5 5.5L9.5 2.5M13 10.5H3.5M3.5 10.5L6.5 13.5"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinecap="square"
+                  />
+                </svg>
+              </button>
 
-            <div class="bf-ticks" aria-hidden="true">
-              {ticks.map((tick) => {
-                const pct = ((tick.value - MIN_DURATION) / (MAX_DURATION - MIN_DURATION)) * 100;
-                return (
-                  <div
-                    key={tick.value}
-                    class={`bf-tick is-${tick.kind}`}
-                    style={{ left: `${pct.toFixed(3)}%` }}
-                  >
-                    <span class="bf-tick-line" />
-                    {tick.kind === 'major' && (
-                      <span class="bf-tick-label mono">{tick.value}</span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <div
-              class="bf-scrubber-needle"
-              style={{ left: `${(scrubberRatio * 100).toFixed(3)}%` }}
-              aria-hidden="true"
-            >
-              <span class="bf-needle-cap" />
-              <span class="bf-needle-stem" />
-            </div>
-          </div>
-        </div>
-
-        {/* 2. ROUTE SELECTION */}
-        <div class="bf-panel">
-          <div class="bf-panel-head bf-panel-head-wrap">
-            <span class="label-board">02 · Route Plan</span>
-            <div class="bf-region-bar" role="group" aria-label="Filter airports by region">
-              {REGION_FILTERS.map((region) => (
-                <button
-                  key={region}
-                  type="button"
-                  class={`bf-region-btn mono ${regionFilter === region ? 'is-active' : ''}`}
-                  onClick={() => setRegionFilter(region)}
+              <button
+                type="button"
+                class="bf-airport-trigger"
+                aria-haspopup="dialog"
+                aria-expanded={activeAirportPicker === 'destination'}
+                aria-label={`Destination airport ${destination?.iata ?? ''} ${destination?.city ?? ''}. Click to change.`}
+                onClick={() => setActiveAirportPicker('destination')}
+              >
+                <span class="bf-airport-iata mono">{destination?.iata ?? '---'}</span>
+                <span class="bf-airport-city">{destination?.city ?? 'Destination'}</span>
+                <svg
+                  class="bf-chevron"
+                  width="13"
+                  height="13"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
                 >
-                  {region}
-                </button>
-              ))}
-            </div>
-          </div>
+                  <path
+                    d="M4 6L8 10L12 6"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="square"
+                  />
+                </svg>
+              </button>
 
-          <div class="bf-route-row">
-            <AirportPicker
-              id="bf-origin-picker"
-              label="From"
-              selected={origin}
-              airports={filteredAirports}
-              onSelect={(iata) => {
-                setOriginIata(iata);
-                if (iata === destinationIata) {
-                  const alt = airports.find((a) => a.iata !== iata);
-                  if (alt) setDestinationIata(alt.iata);
-                }
-                onUpdateSettings({ homeAirportIata: iata });
-              }}
-            />
-
-            <button
-              type="button"
-              class="bf-swap-btn"
-              title="Swap origin and destination"
-              aria-label="Swap origin and destination"
-              onClick={handleSwapRoute}
-            >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path
-                  d="M3 5.5H12.5M12.5 5.5L9.5 2.5M13 10.5H3.5M3.5 10.5L6.5 13.5"
-                  stroke="currentColor"
-                  strokeWidth="1.4"
-                  strokeLinecap="square"
-                />
-              </svg>
-            </button>
-
-            <AirportPicker
-              id="bf-dest-picker"
-              label="To"
-              selected={destination}
-              airports={filteredAirports}
-              excludeIata={origin?.iata}
-              onSelect={(iata) => setDestinationIata(iata)}
-            />
-          </div>
-
-          <div class="bf-route-meta-bar">
-            <div class="bf-route-stats">
-              <span class="bf-stat-item mono">
-                {formatDistance(routeStats.distanceKm, routeStats.distanceNm, settings.distanceUnit)}
-              </span>
-              <span class="bf-stat-sep" aria-hidden="true">/</span>
-              <span class="bf-stat-item mono">
-                REAL {formatDurationHuman(routeStats.realDurationMin)}
-              </span>
-              <span class={`bf-pace-badge mono ${pace.isReal ? 'is-real' : 'is-scaled'}`}>
-                {pace.label}
-              </span>
-            </div>
-            <button
-              type="button"
-              class="bf-random-btn mono"
-              onClick={handleRandomRoute}
-            >
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path
-                  d="M2.5 4.5H5.5L10.5 11.5H13.5M11.5 9.5L13.5 11.5L11.5 13.5M2.5 11.5H5.5L7.1 9.2M10.5 4.5H13.5M11.5 2.5L13.5 4.5L11.5 6.5"
-                  stroke="currentColor"
-                  strokeWidth="1.3"
-                  strokeLinecap="square"
-                />
-              </svg>
-              <span>Random Route</span>
-            </button>
-          </div>
-
-          {recommendations.length > 0 && (
-            <div class="bf-recs">
-              <span class="label-board bf-sublabel">
-                Duration-Matched Routes from {origin?.iata}
-              </span>
-              <div class="bf-recs-grid">
-                {recommendations.map((rec) => {
-                  const isSelected =
-                    rec.origin.iata === origin?.iata &&
-                    rec.destination.iata === destination?.iata;
-                  return (
-                    <button
-                      key={`${rec.origin.iata}-${rec.destination.iata}`}
-                      type="button"
-                      class={`bf-rec-card ${isSelected ? 'is-active' : ''}`}
-                      onClick={() => {
-                        setOriginIata(rec.origin.iata);
-                        setDestinationIata(rec.destination.iata);
-                      }}
-                    >
-                      <div class="bf-rec-top">
-                        <span class="bf-rec-route mono">
-                          {rec.origin.iata} <span class="bf-arrow">→</span> {rec.destination.iata}
-                        </span>
-                        <span class="bf-rec-time mono">
-                          {formatDurationHuman(rec.realDurationMin)}
-                        </span>
-                      </div>
-                      <div class="bf-rec-bottom">
-                        <span class="bf-rec-city">{rec.destination.city}</span>
-                        <span class="bf-rec-dist mono">
-                          {formatDistance(rec.distanceKm, rec.distanceNm, settings.distanceUnit)}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* 3. AIRCRAFT SELECTOR (FLEET HANGAR) */}
-        <div class="bf-panel">
-          <div class="bf-panel-head">
-            <span class="label-board">03 · Aircraft Fleet</span>
-            {aircraft && (
-              <span class="bf-panel-hint mono">
-                {aircraft.shortName.toUpperCase()} · {aircraft.engineCount}-ENG ·{' '}
-                {aircraft.category.toUpperCase()}
-              </span>
-            )}
-          </div>
-
-          <AircraftSelector
-            aircraftList={aircraftList}
-            selectedId={aircraft?.id ?? aircraftList[0]?.id ?? ''}
-            onSelect={(selected) => handleSelectAircraft(selected.id)}
-          />
-        </div>
-
-        {/* 4. SEAT & INTENT */}
-        <div class="bf-split-panels">
-          <div class="bf-panel">
-            <div class="bf-panel-head">
-              <span class="label-board">04 · Seat</span>
-              <div class="bf-row-stepper">
-                <button
-                  type="button"
-                  class="bf-step-btn mono"
-                  aria-label="Previous seat rows"
-                  disabled={seatWindowStart <= 1}
-                  onClick={() => setSeatWindowStart((s) => Math.max(1, s - 4))}
-                >
-                  −
-                </button>
-                <span class="bf-selected-seat mono">{seat}</span>
-                <button
-                  type="button"
-                  class="bf-step-btn mono"
-                  aria-label="Next seat rows"
-                  disabled={seatWindowStart + 4 >= (aircraft?.typicalRows ?? 28)}
-                  onClick={() =>
-                    setSeatWindowStart((s) =>
-                      Math.min(Math.max(1, (aircraft?.typicalRows ?? 28) - 4), s + 4),
-                    )
-                  }
-                >
-                  +
-                </button>
-              </div>
+              <button
+                type="button"
+                class="bf-random-btn mono"
+                title="Pick a random route"
+                onClick={handleRandomRoute}
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M2.5 4.5H5.5L10.5 11.5H13.5M11.5 9.5L13.5 11.5L11.5 13.5M2.5 11.5H5.5L7.1 9.2M10.5 4.5H13.5M11.5 2.5L13.5 4.5L11.5 6.5"
+                    stroke="currentColor"
+                    strokeWidth="1.35"
+                    strokeLinecap="square"
+                  />
+                </svg>
+                <span class="bf-random-label">Random</span>
+              </button>
             </div>
 
-            <div class="bf-cabin-grid" role="group" aria-label="Cabin seat map">
-              <div class="bf-seat-header-row">
-                <span class="bf-row-num" />
-                {seatCols.map((col, idx) => (
-                  <span
-                    key={col}
-                    class={`bf-col-label mono ${idx === aisleAfterIndex ? 'has-aisle' : ''}`}
-                  >
-                    {col}
-                  </span>
-                ))}
+            <div class="bf-route-meta-strip">
+              <div class="bf-route-stats">
+                <span class="bf-stat-item mono">
+                  {formatDistance(
+                    routeStats.distanceKm,
+                    routeStats.distanceNm,
+                    settings.distanceUnit,
+                  )}
+                </span>
+                <span class="bf-stat-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span class="bf-stat-item mono">
+                  {formatDurationHuman(routeStats.realDurationMin)}
+                </span>
+                <span class={`bf-pace-badge mono ${pace.isReal ? 'is-real' : 'is-scaled'}`}>
+                  {pace.label}
+                </span>
               </div>
 
-              {visibleRows.map((row) => (
-                <div key={row} class="bf-seat-row">
-                  <span class="bf-row-num mono">{String(row).padStart(2, '0')}</span>
-                  {seatCols.map((col, idx) => {
-                    const code = formatSeatLabel(row, col);
-                    const isWindow = idx === 0 || idx === seatCols.length - 1;
-                    const isSelected = code === seat;
+              {recommendations.length > 0 && (
+                <div class="bf-rec-strip" role="group" aria-label="Suggested routes">
+                  {recommendations.map((rec) => {
+                    const isSelected =
+                      rec.origin.iata === origin?.iata &&
+                      rec.destination.iata === destination?.iata;
                     return (
                       <button
-                        key={code}
+                        key={`${rec.origin.iata}-${rec.destination.iata}`}
                         type="button"
-                        aria-label={`Seat ${code}${isWindow ? ' window' : ''}`}
-                        aria-pressed={isSelected}
-                        class={`bf-seat-cell mono ${isWindow ? 'is-window' : ''} ${
-                          isSelected ? 'is-selected' : ''
-                        } ${idx === aisleAfterIndex ? 'has-aisle' : ''}`}
-                        onClick={() => handleSelectSeat(code)}
+                        title={`${rec.origin.city} to ${rec.destination.city} · ${formatDistance(
+                          rec.distanceKm,
+                          rec.distanceNm,
+                          settings.distanceUnit,
+                        )}`}
+                        class={`bf-rec-chip mono ${isSelected ? 'is-active' : ''}`}
+                        onClick={() => {
+                          setOriginIata(rec.origin.iata);
+                          setDestinationIata(rec.destination.iata);
+                        }}
                       >
-                        {col}
+                        <span class="bf-rec-pair">
+                          {rec.origin.iata}
+                          <span class="bf-arrow">→</span>
+                          {rec.destination.iata}
+                        </span>
+                        <span class="bf-rec-dur">{formatDurationCompact(rec.realDurationMin)}</span>
                       </button>
                     );
                   })}
                 </div>
-              ))}
-            </div>
-            <div class="bf-seat-legend">
-              <span class="bf-legend-item">
-                <span class="bf-legend-swatch is-window" /> Window
-              </span>
-              <span class="bf-legend-item">
-                <span class="bf-legend-swatch is-selected" /> Assigned
-              </span>
+              )}
             </div>
           </div>
 
-          <div class="bf-panel">
-            <div class="bf-panel-head">
+          {/* ROW 2: DURATION SCRUBBER + QUICK PRESETS */}
+          <div class="bf-card bf-card-duration">
+            <div class="bf-duration-head">
+              <div class="bf-duration-title-group">
+                <span class="label-board">02 · Duration</span>
+                <div class="bf-duration-readout">
+                  <span class="bf-duration-value mono">{durationMin}m</span>
+                  {durationMin >= 60 && (
+                    <span class="bf-duration-human mono">
+                      ({formatDurationHuman(durationMin)})
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div class="bf-presets" role="group" aria-label="Duration presets">
+                {QUICK_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    class={`bf-preset-btn mono ${durationMin === preset ? 'is-active' : ''}`}
+                    onClick={() => handleSelectDurationPreset(preset)}
+                  >
+                    {preset}m
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div
+              ref={scrubberRef}
+              class="bf-scrubber"
+              role="slider"
+              tabIndex={0}
+              aria-label="Flight duration in minutes"
+              aria-valuemin={MIN_DURATION}
+              aria-valuemax={MAX_DURATION}
+              aria-valuenow={durationMin}
+              aria-valuetext={`${durationMin} minutes`}
+              onPointerDown={handleScrubberPointerDown}
+              onPointerMove={handleScrubberPointerMove}
+              onPointerUp={handleScrubberPointerUp}
+              onPointerCancel={handleScrubberPointerUp}
+              onKeyDown={handleScrubberKeyDown}
+            >
+              <div class="bf-scrubber-rail">
+                <div
+                  class="bf-scrubber-fill"
+                  style={{ width: `${(scrubberRatio * 100).toFixed(3)}%` }}
+                />
+              </div>
+
+              <div class="bf-ticks" aria-hidden="true">
+                {ticks.map((tick) => {
+                  const pct = ((tick.value - MIN_DURATION) / (MAX_DURATION - MIN_DURATION)) * 100;
+                  return (
+                    <div
+                      key={tick.value}
+                      class={`bf-tick is-${tick.kind}`}
+                      style={{ left: `${pct.toFixed(3)}%` }}
+                    >
+                      <span class="bf-tick-line" />
+                      {tick.kind === 'major' && (
+                        <span class="bf-tick-label mono">{tick.value}</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div
+                class="bf-scrubber-needle"
+                style={{ left: `${(scrubberRatio * 100).toFixed(3)}%` }}
+                aria-hidden="true"
+              >
+                <span class="bf-needle-cap" />
+                <span class="bf-needle-stem" />
+              </div>
+            </div>
+          </div>
+
+          {/* ROW 3: AIRCRAFT (~65%) & SEAT (~35%) SIDE-BY-SIDE */}
+          <div class="bf-row-aircraft-seat">
+            <div class="bf-card bf-card-aircraft">
+              <div class="bf-card-head">
+                <span class="label-board">03 · Aircraft</span>
+                <span class="bf-card-hint mono">{aircraftList.length} FLEET</span>
+              </div>
+
+              <AircraftSelector
+                aircraftList={aircraftList}
+                selectedId={aircraft?.id ?? aircraftList[0]?.id ?? ''}
+                onSelect={(selected) => handleSelectAircraft(selected.id)}
+              />
+            </div>
+
+            <div class="bf-card bf-card-seat">
+              <div class="bf-card-head">
+                <span class="label-board">04 · Seat</span>
+                <div class="bf-seat-quick" role="group" aria-label="Quick seat position toggle">
+                  <button
+                    type="button"
+                    class={`bf-quick-pos mono ${seatPosition === 'WINDOW' ? 'is-active' : ''}`}
+                    title="Select window seat"
+                    onClick={handleQuickWindow}
+                  >
+                    W
+                  </button>
+                  {aisleCols.length > 0 && (
+                    <button
+                      type="button"
+                      class={`bf-quick-pos mono ${seatPosition === 'AISLE' ? 'is-active' : ''}`}
+                      title="Select aisle seat"
+                      onClick={handleQuickAisle}
+                    >
+                      A
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <button
+                ref={seatTriggerRef}
+                type="button"
+                class={`bf-seat-trigger ${seatMapOpen ? 'is-open' : ''}`}
+                aria-haspopup="dialog"
+                aria-expanded={seatMapOpen}
+                aria-label={`Selected seat ${seat} ${seatPosition}. Click to open cabin seat map.`}
+                onClick={() => setSeatMapOpen(true)}
+              >
+                <div class="bf-seat-trigger-left">
+                  <span class="bf-seat-code mono">{seat}</span>
+                  <span class="bf-seat-pos mono">{seatPosition}</span>
+                </div>
+                <div class="bf-seat-trigger-right">
+                  <span class="bf-seat-map-cue mono">MAP</span>
+                  <svg
+                    class="bf-chevron"
+                    width="13"
+                    height="13"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M4 6L8 10L12 6"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="square"
+                    />
+                  </svg>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {/* ROW 4: FOCUS INTENT CHIPS */}
+          <div class="bf-card bf-card-intent">
+            <div class="bf-card-head">
               <span class="label-board">05 · Focus Intent</span>
-              <span class="bf-panel-hint mono">{intentTag.toUpperCase()}</span>
+              <span class="bf-card-hint mono bf-intent-active-label">
+                {intentTag.toUpperCase()}
+              </span>
             </div>
 
             <div class="bf-intent-list" role="radiogroup" aria-label="Focus intent">
@@ -1075,7 +1194,7 @@ export function BookFlight({
                   <input
                     type="text"
                     class="bf-tag-input"
-                    placeholder="New tag..."
+                    placeholder="Custom tag..."
                     maxLength={20}
                     value={newTagDraft}
                     autoFocus
@@ -1097,24 +1216,24 @@ export function BookFlight({
                   class="bf-intent-add mono"
                   onClick={() => setAddingTag(true)}
                 >
-                  + Tag
+                  + Custom
                 </button>
               )}
             </div>
           </div>
         </div>
 
-        {/* 5. FULL HORIZONTAL BOARDING PASS TICKET */}
-        <aside class="bf-ticket-section" aria-label="Boarding pass preview">
+        {/* RIGHT COLUMN (~42%): LIVE VERTICAL BOARDING PASS */}
+        <aside class="bf-ticket-col" aria-label="Boarding pass preview">
           <div class="bf-ticket-section-head">
-            <span class="label-board">06 · Boarding Pass Issuance</span>
-            <span class="bf-panel-hint mono">
-              {canDepart ? 'TEAR OR CLICK STUB TO BOARD' : 'SELECT DISTINCT AIRPORTS'}
+            <span class="label-board">06 · Boarding Pass</span>
+            <span class="bf-card-hint mono">
+              {canDepart ? 'TEAR OR CLICK TO BOARD' : 'SELECT DISTINCT AIRPORTS'}
             </span>
           </div>
 
           <div class={`bf-ticket ${isBoarding ? 'is-boarding' : ''}`}>
-            {/* MAIN PASS (LEFT) */}
+            {/* MAIN PASS (TOP) */}
             <div class="bf-ticket-main">
               <div class="bf-ticket-stripe" />
 
@@ -1125,7 +1244,7 @@ export function BookFlight({
                 </div>
 
                 <div class="bf-ticket-head-right">
-                  <div class="bf-head-metric">
+                  <div class="bf-head-metric is-right">
                     <span class="label-board">FLIGHT</span>
                     <span class="bf-pass-flight mono">{flightNumber}</span>
                   </div>
@@ -1211,7 +1330,9 @@ export function BookFlight({
                         autoFocus
                         aria-label="Custom boarding gate"
                         onInput={(e) =>
-                          setGateDraft(sanitizeGateInput((e.currentTarget as HTMLInputElement).value))
+                          setGateDraft(
+                            sanitizeGateInput((e.currentTarget as HTMLInputElement).value),
+                          )
                         }
                         onBlur={handleSaveGate}
                         onKeyDown={(e) => {
@@ -1245,18 +1366,13 @@ export function BookFlight({
                 </div>
 
                 <div class="bf-pass-field">
+                  <span class="label-board">DURATION</span>
+                  <span class="bf-pass-val bf-val-amber mono">{durationMin}m</span>
+                </div>
+
+                <div class="bf-pass-field">
                   <span class="label-board">AIRCRAFT</span>
                   <span class="bf-pass-val">{aircraft?.shortName ?? '--'}</span>
-                </div>
-
-                <div class="bf-pass-field">
-                  <span class="label-board">FOCUS INTENT</span>
-                  <span class="bf-pass-val">{intentTag}</span>
-                </div>
-
-                <div class="bf-pass-field">
-                  <span class="label-board">DURATION</span>
-                  <span class="bf-pass-val mono">{durationMin}m</span>
                 </div>
 
                 <div class="bf-pass-field">
@@ -1269,6 +1385,11 @@ export function BookFlight({
                     )}
                   </span>
                 </div>
+
+                <div class="bf-pass-field">
+                  <span class="label-board">INTENT</span>
+                  <span class="bf-pass-val">{intentTag}</span>
+                </div>
               </div>
 
               <div class="bf-ticket-footer">
@@ -1276,8 +1397,8 @@ export function BookFlight({
                   {pace.isReal ? '1.0x REAL-TIME CRUISE' : pace.label}
                 </span>
                 <span class="bf-ticket-seq mono">
-                  {origin?.iata ?? '---'}{destination?.iata ?? '---'} · {flightNumber.replace(/\s+/g, '')} ·{' '}
-                  {gate}
+                  {origin?.iata ?? '---'}
+                  {destination?.iata ?? '---'} · {flightNumber.replace(/\s+/g, '')} · {gate}
                 </span>
               </div>
 
@@ -1293,24 +1414,26 @@ export function BookFlight({
               </div>
             </div>
 
-            {/* PERFORATED TEAR SEAM */}
+            {/* HORIZONTAL PERFORATED TEAR SEAM */}
             <div class="bf-perforation" aria-hidden="true">
-              <span class="bf-notch bf-notch-top" />
+              <span class="bf-notch bf-notch-left" />
               <div class="bf-perf-track">
                 <div
                   class="bf-perf-progress"
                   style={{ '--tear-progress': tearProgress.toFixed(3) } as Record<string, string>}
                 />
               </div>
-              <span class="bf-notch bf-notch-bottom" />
+              <span class="bf-notch bf-notch-right" />
             </div>
 
-            {/* RIGHT BOARDING STUB (CLICK OR DRAG TO TEAR) */}
+            {/* BOTTOM DETACHABLE BOARDING STUB */}
             <div
               role="button"
               tabIndex={canDepart && !isBoarding ? 0 : -1}
               aria-disabled={!canDepart || isBoarding}
-              aria-label={`Tear or click boarding stub for flight ${flightNumber} from ${origin?.iata ?? ''} to ${destination?.iata ?? ''} to board`}
+              aria-label={`Tear or click boarding stub for flight ${flightNumber} from ${
+                origin?.iata ?? ''
+              } to ${destination?.iata ?? ''} to board`}
               class={`bf-ticket-stub ${isDraggingTear ? 'is-dragging' : ''} ${
                 isBoarding ? 'is-detached' : ''
               } ${!canDepart ? 'is-disabled' : ''}`}
@@ -1326,10 +1449,8 @@ export function BookFlight({
                 }
               }}
             >
-              <div class="bf-ticket-stripe bf-stub-stripe" />
-
-              <div class="bf-stub-body">
-                <div class="bf-stub-top">
+              <div class="bf-stub-top-bar">
+                <div class="bf-stub-route-group">
                   <span class="bf-stub-route mono">
                     {origin?.iata ?? '---'}
                     <span class="bf-arrow">→</span>
@@ -1338,33 +1459,36 @@ export function BookFlight({
                   <span class="bf-stub-flight mono">{flightNumber}</span>
                 </div>
 
-                <div class="bf-stub-grid">
-                  <div class="bf-stub-metric">
-                    <span class="label-board">GATE</span>
-                    <span class="bf-stub-val bf-val-amber mono">{gate}</span>
-                  </div>
-                  <div class="bf-stub-metric">
-                    <span class="label-board">SEAT</span>
-                    <span class="bf-stub-val mono">{seat}</span>
-                  </div>
+                <div class="bf-stub-meta-group">
+                  <span class="bf-stub-mini mono">
+                    GATE <strong class="bf-val-amber">{gate}</strong>
+                  </span>
+                  <span class="bf-stat-sep" aria-hidden="true">
+                    ·
+                  </span>
+                  <span class="bf-stub-mini mono">
+                    SEAT <strong>{seat}</strong>
+                  </span>
                 </div>
+              </div>
 
-                <div class="bf-stub-barcode-wrap" aria-hidden="true">
-                  <svg class="bf-barcode" viewBox="0 0 180 34" preserveAspectRatio="none">
-                    {barcodeBars.map((bar, i) => (
-                      <rect
-                        key={i}
-                        x={bar.x}
-                        y={0}
-                        width={bar.w}
-                        height={34}
-                        fill="currentColor"
-                      />
-                    ))}
-                  </svg>
-                </div>
+              <div class="bf-stub-barcode-wrap" aria-hidden="true">
+                <svg class="bf-barcode" viewBox="0 0 260 36" preserveAspectRatio="none">
+                  {barcodeBars.map((bar, i) => (
+                    <rect
+                      key={i}
+                      x={bar.x}
+                      y={0}
+                      width={bar.w}
+                      height={36}
+                      fill="currentColor"
+                    />
+                  ))}
+                </svg>
+              </div>
 
-                <div class="bf-stub-grip">
+              <div class="bf-stub-grip">
+                <div class="bf-grip-row">
                   <div class="bf-grip-dots" aria-hidden="true">
                     <span />
                     <span />
@@ -1376,20 +1500,210 @@ export function BookFlight({
                       ? 'BOARDED'
                       : isDraggingTear && tearProgress >= TEAR_THRESHOLD
                         ? 'RELEASE TO BOARD'
-                        : 'TEAR / CLICK TO BOARD'}
+                        : 'TEAR OR CLICK TO BOARD'}
                   </span>
-                  <div class="bf-tear-meter" aria-hidden="true">
-                    <div
-                      class="bf-tear-meter-fill"
-                      style={{ width: `${(tearProgress * 100).toFixed(1)}%` }}
-                    />
+                  <div class="bf-grip-dots" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                    <span />
                   </div>
+                </div>
+                <div class="bf-tear-meter" aria-hidden="true">
+                  <div
+                    class="bf-tear-meter-fill"
+                    style={{ width: `${(tearProgress * 100).toFixed(1)}%` }}
+                  />
                 </div>
               </div>
             </div>
           </div>
         </aside>
       </div>
+
+      {/* MOBILE STICKY BOTTOM BOARD BAR (< 900px only) */}
+      <div class="bf-mobile-bar">
+        <div class="bf-mobile-bar-meta">
+          <span class="bf-mobile-route mono">
+            {origin?.iata ?? '---'}
+            <span class="bf-arrow">→</span>
+            {destination?.iata ?? '---'}
+          </span>
+          <span class="bf-mobile-sub mono">
+            {durationMin}m · {aircraft?.shortName ?? '--'} · {seat}
+          </span>
+        </div>
+        <button
+          type="button"
+          class="bf-mobile-board-btn mono"
+          disabled={!canDepart || isBoarding}
+          onClick={triggerDepart}
+        >
+          {isBoarding ? 'BOARDED' : 'BOARD FLIGHT'}
+        </button>
+      </div>
+
+      {/* SEARCHABLE AIRPORT PICKER MODAL */}
+      {activeAirportPicker && (
+        <AirportPickerModal
+          title={
+            activeAirportPicker === 'origin' ? 'SELECT ORIGIN AIRPORT' : 'SELECT DESTINATION AIRPORT'
+          }
+          selectedIata={activeAirportPicker === 'origin' ? origin?.iata : destination?.iata}
+          excludeIata={activeAirportPicker === 'origin' ? destination?.iata : origin?.iata}
+          airports={airports}
+          onSelect={(iata) => {
+            if (activeAirportPicker === 'origin') {
+              setOriginIata(iata);
+              if (iata === destinationIata) {
+                const alt = airports.find((a) => a.iata !== iata);
+                if (alt) setDestinationIata(alt.iata);
+              }
+              onUpdateSettings({ homeAirportIata: iata });
+            } else {
+              setDestinationIata(iata);
+            }
+          }}
+          onClose={() => setActiveAirportPicker(null)}
+        />
+      )}
+
+      {/* COMPACT CABIN SEAT MAP MODAL / POPOVER */}
+      {seatMapOpen && (
+        <div
+          class="bf-modal-backdrop"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setSeatMapOpen(false);
+              requestAnimationFrame(() => seatTriggerRef.current?.focus());
+            }
+          }}
+        >
+          <div class="bf-modal bf-seat-modal" role="dialog" aria-modal="true" aria-label="Cabin seat map">
+            <div class="bf-modal-head">
+              <div class="bf-modal-title-group">
+                <span class="bf-modal-title mono">CABIN SEAT MAP</span>
+                <span class="bf-modal-count mono">{aircraft?.shortName ?? '--'}</span>
+              </div>
+              <button
+                type="button"
+                class="bf-modal-close mono"
+                aria-label="Close seat map"
+                onClick={() => {
+                  setSeatMapOpen(false);
+                  requestAnimationFrame(() => seatTriggerRef.current?.focus());
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M3.5 3.5L12.5 12.5M12.5 3.5L3.5 12.5"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="square"
+                  />
+                </svg>
+              </button>
+            </div>
+
+            <div class="bf-seat-modal-toolbar">
+              <div class="bf-row-stepper">
+                <button
+                  type="button"
+                  class="bf-step-btn mono"
+                  aria-label="Previous seat rows"
+                  disabled={seatWindowStart <= 1}
+                  onClick={() => setSeatWindowStart((s) => Math.max(1, s - 6))}
+                >
+                  −
+                </button>
+                <span class="bf-row-range mono">
+                  ROWS {String(visibleRows[0] ?? 1).padStart(2, '0')}–
+                  {String(visibleRows[visibleRows.length - 1] ?? 1).padStart(2, '0')}
+                </span>
+                <button
+                  type="button"
+                  class="bf-step-btn mono"
+                  aria-label="Next seat rows"
+                  disabled={seatWindowStart + 5 >= (aircraft?.typicalRows ?? 28)}
+                  onClick={() =>
+                    setSeatWindowStart((s) =>
+                      Math.min(Math.max(1, (aircraft?.typicalRows ?? 28) - 5), s + 6),
+                    )
+                  }
+                >
+                  +
+                </button>
+              </div>
+
+              <div class="bf-seat-modal-status mono">
+                <span class="bf-val-amber">{seat}</span> · {seatPosition}
+              </div>
+            </div>
+
+            <div class="bf-cabin-grid" role="group" aria-label="Select a seat">
+              <div class="bf-seat-header-row">
+                <span class="bf-row-num" />
+                {seatCols.map((col, idx) => (
+                  <span
+                    key={col}
+                    class={`bf-col-label mono ${aisleAfterSet.has(idx) ? 'has-aisle' : ''}`}
+                  >
+                    {col}
+                  </span>
+                ))}
+              </div>
+
+              {visibleRows.map((row) => (
+                <div key={row} class="bf-seat-row">
+                  <span class="bf-row-num mono">{String(row).padStart(2, '0')}</span>
+                  {seatCols.map((col, idx) => {
+                    const code = formatSeatLabel(row, col);
+                    const pos = getSeatPosition(col, seatCols, aisleAfterSet);
+                    const isSelected = code === seat;
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        aria-label={`Seat ${code} ${pos.toLowerCase()}`}
+                        aria-pressed={isSelected}
+                        class={`bf-seat-cell mono ${pos === 'WINDOW' ? 'is-window' : ''} ${
+                          isSelected ? 'is-selected' : ''
+                        } ${aisleAfterSet.has(idx) ? 'has-aisle' : ''}`}
+                        onClick={() => handleSelectSeat(code)}
+                      >
+                        {col}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+
+            <div class="bf-seat-modal-foot">
+              <div class="bf-seat-legend">
+                <span class="bf-legend-item">
+                  <span class="bf-legend-swatch is-window" /> Window
+                </span>
+                <span class="bf-legend-item">
+                  <span class="bf-legend-swatch is-selected" /> Assigned
+                </span>
+              </div>
+
+              <button
+                type="button"
+                class="bf-seat-done-btn mono"
+                onClick={() => {
+                  setSeatMapOpen(false);
+                  requestAnimationFrame(() => seatTriggerRef.current?.focus());
+                }}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

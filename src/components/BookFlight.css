@@ -1,90 +1,317 @@
-/* BookFlight — Braun / Dieter Rams / Departure Board Terminal Desk */
+/* BookFlight — Single-Viewport Braun / FocusFlight Departure Desk
+ * Obsidian #0D0F12 · Surface #15181E · Hairline #242933 · Amber #F5C542
+ * ZERO backdrop-filter, ZERO box-shadow, ZERO text-shadow, ZERO neon glows.
+ */
 
 .bf-root {
   width: 100%;
   max-width: var(--content-max-width);
+  min-height: calc(100vh - var(--header-height));
   margin: 0 auto;
-  padding: var(--space-6) var(--space-6) var(--space-10);
-}
-
-.bf-desk {
+  padding: 18px 24px;
   display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.bf-panel {
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-md);
-  padding: var(--space-5);
-}
-
-.bf-panel-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
-  margin-bottom: var(--space-4);
-}
-
-.bf-panel-head-wrap {
-  flex-wrap: wrap;
   align-items: center;
 }
 
-.bf-panel-hint {
-  font-size: var(--text-xs);
+.bf-desk {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(350px, 1fr);
+  gap: 20px;
+  align-items: stretch;
+}
+
+/* =====================================================================
+   LEFT COLUMN — 4 COMPACT INSTRUMENT ROWS
+   ===================================================================== */
+
+.bf-controls {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.bf-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: 13px 16px;
+  min-width: 0;
+}
+
+.bf-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: 8px;
+}
+
+.bf-card-hint {
+  font-size: 10px;
   color: var(--text-muted);
   letter-spacing: var(--tracking-label);
+  white-space: nowrap;
 }
 
-.bf-sublabel {
-  display: block;
-  margin-bottom: var(--space-3);
+.bf-chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: color var(--dur-fast) var(--ease-instrument);
 }
 
-/* Duration Scrubber */
+/* ROW 1: ROUTE BAR + SLIM META & SUGGESTIONS */
+.bf-route-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bf-airport-trigger {
+  flex: 1;
+  min-width: 0;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  background-color: var(--bg-obsidian);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  text-align: left;
+  transition: border-color var(--dur-fast) var(--ease-instrument);
+}
+
+.bf-airport-trigger:hover {
+  border-color: var(--accent-amber);
+}
+
+.bf-airport-trigger:hover .bf-chevron {
+  color: var(--accent-amber);
+}
+
+.bf-airport-iata {
+  font-size: var(--text-lg);
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+.bf-airport-city {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bf-swap-btn {
+  width: 38px;
+  height: 46px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--bg-obsidian);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  transition:
+    border-color var(--dur-fast) var(--ease-instrument),
+    color var(--dur-fast) var(--ease-instrument);
+}
+
+.bf-swap-btn:hover {
+  border-color: var(--accent-amber);
+  color: var(--accent-amber);
+}
+
+.bf-random-btn {
+  height: 46px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--text-primary);
+  background-color: var(--bg-obsidian);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  transition:
+    border-color var(--dur-fast) var(--ease-instrument),
+    color var(--dur-fast) var(--ease-instrument);
+}
+
+.bf-random-btn:hover {
+  border-color: var(--accent-amber);
+  color: var(--accent-amber);
+}
+
+.bf-route-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.bf-route-stats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.bf-stat-item {
+  font-size: 11px;
+  color: var(--text-primary);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.bf-stat-sep {
+  color: var(--border-strong);
+  font-size: 11px;
+}
+
+.bf-pace-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  letter-spacing: 0.06em;
+  border: 1px solid var(--border-hairline);
+  white-space: nowrap;
+}
+
+.bf-pace-badge.is-real {
+  color: var(--status-nominal);
+  border-color: rgba(76, 175, 125, 0.45);
+  background-color: rgba(76, 175, 125, 0.1);
+}
+
+.bf-pace-badge.is-scaled {
+  color: var(--accent-amber);
+  border-color: rgba(245, 197, 66, 0.45);
+  background-color: var(--accent-amber-soft);
+}
+
+.bf-rec-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.bf-rec-chip {
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  font-size: 10px;
+  background-color: var(--bg-obsidian);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+  transition:
+    border-color var(--dur-fast) var(--ease-instrument),
+    color var(--dur-fast) var(--ease-instrument),
+    background-color var(--dur-fast) var(--ease-instrument);
+}
+
+.bf-rec-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.bf-rec-chip.is-active {
+  border-color: var(--accent-amber);
+  background-color: var(--accent-amber-soft);
+  color: var(--text-primary);
+}
+
+.bf-rec-pair {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.bf-rec-dur {
+  color: var(--accent-amber);
+}
+
+.bf-arrow {
+  color: var(--accent-amber);
+  margin: 0 2px;
+}
+
+/* ROW 2: DURATION SCRUBBER */
+.bf-duration-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: 8px;
+}
+
+.bf-duration-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
 .bf-duration-readout {
   display: flex;
   align-items: baseline;
-  gap: var(--space-2);
-  margin-top: var(--space-1);
+  gap: 6px;
 }
 
 .bf-duration-value {
-  font-size: var(--text-2xl);
+  font-size: 28px;
   line-height: 1;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--accent-amber);
   letter-spacing: var(--tracking-tight);
 }
 
-.bf-duration-unit {
-  font-size: var(--text-sm);
-  color: var(--text-primary);
-  letter-spacing: var(--tracking-board);
-}
-
 .bf-duration-human {
-  font-size: var(--text-xs);
+  font-size: 11px;
   color: var(--text-muted);
 }
 
 .bf-presets {
   display: flex;
+  align-items: center;
+  gap: 4px;
   flex-wrap: wrap;
-  gap: var(--space-1);
 }
 
 .bf-preset-btn {
-  padding: 6px 10px;
-  font-size: var(--text-xs);
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11px;
+  font-weight: 600;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-xs);
   background-color: var(--bg-obsidian);
   color: var(--text-muted);
-  transition: border-color var(--dur-fast) var(--ease-instrument),
+  transition:
+    border-color var(--dur-fast) var(--ease-instrument),
     color var(--dur-fast) var(--ease-instrument),
     background-color var(--dur-fast) var(--ease-instrument);
 }
@@ -102,17 +329,16 @@
 
 .bf-scrubber {
   position: relative;
-  height: 54px;
-  margin-top: var(--space-2);
+  height: 44px;
   cursor: ew-resize;
   touch-action: none;
   user-select: none;
-  padding-top: 10px;
+  padding-top: 9px;
 }
 
 .bf-scrubber:focus-visible {
   outline: 1px solid var(--accent-amber);
-  outline-offset: 4px;
+  outline-offset: 3px;
   border-radius: var(--radius-xs);
 }
 
@@ -134,8 +360,8 @@
 
 .bf-ticks {
   position: relative;
-  height: 32px;
-  margin-top: 6px;
+  height: 28px;
+  margin-top: 5px;
 }
 
 .bf-tick {
@@ -154,30 +380,30 @@
 }
 
 .bf-tick.is-minor .bf-tick-line {
-  height: 6px;
+  height: 5px;
   background-color: var(--border-hairline);
 }
 
 .bf-tick.is-medium .bf-tick-line {
-  height: 11px;
+  height: 9px;
   background-color: var(--border-strong);
 }
 
 .bf-tick.is-major .bf-tick-line {
-  height: 15px;
+  height: 12px;
   background-color: var(--text-muted);
 }
 
 .bf-tick-label {
-  margin-top: 4px;
-  font-size: 10px;
+  margin-top: 3px;
+  font-size: 9px;
   color: var(--text-muted);
   line-height: 1;
 }
 
 .bf-scrubber-needle {
   position: absolute;
-  top: 2px;
+  top: 1px;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
@@ -195,62 +421,60 @@
 
 .bf-needle-stem {
   width: 2px;
-  height: 20px;
+  height: 16px;
   background-color: var(--accent-amber);
 }
 
-/* Route Selection */
-.bf-region-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
+/* ROW 3: AIRCRAFT & SEAT SIDE-BY-SIDE */
+.bf-row-aircraft-seat {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.bf-seat-quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.bf-quick-pos {
+  width: 20px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
   background-color: var(--bg-obsidian);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-xs);
-  padding: 2px;
-}
-
-.bf-region-btn {
-  padding: 4px 8px;
-  font-size: 10px;
-  letter-spacing: var(--tracking-label);
-  color: var(--text-muted);
-  border-radius: var(--radius-xs);
-  transition: color var(--dur-fast) var(--ease-instrument),
+  transition:
+    border-color var(--dur-fast) var(--ease-instrument),
+    color var(--dur-fast) var(--ease-instrument),
     background-color var(--dur-fast) var(--ease-instrument);
 }
 
-.bf-region-btn:hover {
+.bf-quick-pos:hover {
+  border-color: var(--border-strong);
   color: var(--text-primary);
 }
 
-.bf-region-btn.is-active {
-  background-color: var(--bg-surface-elevated);
+.bf-quick-pos.is-active {
+  border-color: var(--accent-amber);
+  background-color: var(--accent-amber-soft);
   color: var(--accent-amber);
 }
 
-.bf-route-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr);
-  gap: var(--space-3);
-  align-items: end;
-}
-
-.bf-airport-picker {
-  position: relative;
-}
-
-.bf-field-label {
-  display: block;
-  margin-bottom: var(--space-1);
-}
-
-.bf-airport-trigger {
+.bf-seat-trigger {
   width: 100%;
+  height: 52px;
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3);
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 12px;
   background-color: var(--bg-obsidian);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-sm);
@@ -258,63 +482,790 @@
   transition: border-color var(--dur-fast) var(--ease-instrument);
 }
 
-.bf-airport-trigger:hover,
-.bf-airport-trigger.is-open {
+.bf-seat-trigger:hover,
+.bf-seat-trigger.is-open {
   border-color: var(--accent-amber);
 }
 
-.bf-airport-iata {
-  font-size: var(--text-lg);
-  font-weight: 600;
-  color: var(--text-primary);
-  letter-spacing: 0.04em;
-  min-width: 44px;
+.bf-seat-trigger:hover .bf-chevron,
+.bf-seat-trigger.is-open .bf-chevron {
+  color: var(--accent-amber);
 }
 
-.bf-airport-meta {
+.bf-seat-trigger-left {
   display: flex;
   flex-direction: column;
+  gap: 1px;
   min-width: 0;
 }
 
-.bf-airport-city {
-  font-size: var(--text-sm);
+.bf-seat-code {
+  font-size: 18px;
+  line-height: 1.1;
+  font-weight: 700;
+  color: var(--accent-amber);
+  letter-spacing: 0.04em;
+}
+
+.bf-seat-pos {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: var(--tracking-label);
+  color: var(--text-muted);
+}
+
+.bf-seat-trigger-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.bf-seat-map-cue {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: var(--tracking-label);
+  color: var(--text-muted);
+}
+
+/* ROW 4: FOCUS INTENT CHIPS */
+.bf-intent-active-label {
+  color: var(--accent-amber);
+}
+
+.bf-intent-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.bf-intent-chip-wrap {
+  display: inline-flex;
+  align-items: center;
+  background-color: var(--bg-obsidian);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+  transition: border-color var(--dur-fast) var(--ease-instrument);
+}
+
+.bf-intent-chip-wrap:hover {
+  border-color: var(--border-strong);
+}
+
+.bf-intent-chip-wrap.is-active {
+  border-color: var(--accent-amber);
+  background-color: var(--accent-amber-soft);
+}
+
+.bf-intent-chip {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.bf-intent-chip.is-active {
+  color: var(--accent-amber);
+  font-weight: 600;
+}
+
+.bf-intent-remove {
+  height: 30px;
+  padding: 0 7px 0 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.bf-intent-remove:hover {
+  color: var(--status-alert);
+}
+
+.bf-intent-add {
+  height: 32px;
+  padding: 0 11px;
+  font-size: 11px;
+  color: var(--text-muted);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-xs);
+}
+
+.bf-intent-add:hover {
+  border-color: var(--accent-amber);
+  color: var(--accent-amber);
+}
+
+.bf-tag-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bf-tag-input {
+  width: 118px;
+  height: 32px;
+  padding: 0 8px;
+  font-size: 12px;
+  background-color: var(--bg-obsidian);
+  border: 1px solid var(--accent-amber);
+  border-radius: var(--radius-xs);
+  color: var(--text-primary);
+}
+
+.bf-tag-confirm {
+  height: 32px;
+  padding: 0 10px;
+  font-size: 11px;
+  background-color: var(--accent-amber);
+  color: var(--text-inverse);
+  font-weight: 700;
+  border-radius: var(--radius-xs);
+}
+
+/* =====================================================================
+   RIGHT COLUMN — LIVE VERTICAL BOARDING PASS WITH HORIZONTAL TEAR STUB
+   ===================================================================== */
+
+.bf-ticket-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bf-ticket-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0 2px;
+}
+
+.bf-ticket {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Main Pass (Top) */
+.bf-ticket-main {
+  flex: 1;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-bottom: none;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  overflow: hidden;
+}
+
+.bf-ticket-stripe {
+  height: 4px;
+  background-color: var(--accent-amber);
+  flex-shrink: 0;
+}
+
+.bf-ticket-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.bf-ticket-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bf-pass-kind {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--accent-amber);
+}
+
+.bf-carrier {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.bf-ticket-head-right {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+}
+
+.bf-head-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.bf-head-metric.is-right {
+  text-align: right;
+}
+
+.bf-pass-flight {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: 0.08em;
+}
+
+.bf-pass-date {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: 0.05em;
+}
+
+/* Route Banner */
+.bf-ticket-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.bf-pass-endpoint {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bf-pass-endpoint.is-right {
+  text-align: right;
+  align-items: flex-end;
+}
+
+.bf-pass-iata {
+  font-size: clamp(1.9rem, 3vw, 2.35rem);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 1;
+  color: var(--text-primary);
+}
+
+.bf-pass-city {
+  font-size: 12px;
   font-weight: 500;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  max-width: 100%;
 }
 
-.bf-airport-sub {
-  font-size: var(--text-xs);
+.bf-pass-rwy {
+  font-size: 9px;
   color: var(--text-muted);
+  letter-spacing: var(--tracking-label);
+}
+
+.bf-pass-connector {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-amber);
+}
+
+.bf-conn-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent-amber);
+  background-color: var(--bg-obsidian);
+}
+
+.bf-conn-dot.is-dest {
+  background-color: var(--accent-amber);
+}
+
+.bf-conn-line {
+  width: 24px;
+  height: 1px;
+  background-color: var(--border-strong);
+}
+
+.bf-conn-plane {
+  transform: rotate(90deg);
+}
+
+/* 3x2 Instrument Grid */
+.bf-ticket-fields {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 12px;
+  padding: 16px 20px;
+  align-content: center;
+}
+
+.bf-pass-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.bf-pass-val {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.bf-airport-dropdown {
+.bf-val-amber {
+  color: var(--accent-amber);
+}
+
+.bf-gate-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.bf-gate-reroll {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  padding: 1px;
+  border-radius: var(--radius-xs);
+  transition: color var(--dur-fast) var(--ease-instrument);
+}
+
+.bf-gate-reroll:hover {
+  color: var(--accent-amber);
+}
+
+.bf-gate-value {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent-amber);
+  text-align: left;
+  padding: 0;
+  letter-spacing: 0.06em;
+  border-bottom: 1px dashed rgba(245, 197, 66, 0.45);
+  width: fit-content;
+}
+
+.bf-gate-value:hover {
+  border-bottom-color: var(--accent-amber);
+}
+
+.bf-gate-form {
+  display: inline-flex;
+}
+
+.bf-gate-input {
+  width: 58px;
+  padding: 1px 4px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--accent-amber);
+  background-color: var(--bg-obsidian);
+  border: 1px solid var(--accent-amber);
+  border-radius: var(--radius-xs);
+}
+
+.bf-ticket-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 7px 20px;
+  background-color: var(--bg-obsidian);
+  border-top: 1px solid var(--border-hairline);
+}
+
+.bf-ticket-footer .label-board {
+  font-size: 10px;
+}
+
+.bf-ticket-seq {
+  font-size: 10px;
+  color: var(--text-muted);
+  letter-spacing: var(--tracking-board);
+  white-space: nowrap;
+}
+
+/* BOARDED Ink Stamp */
+.bf-boarded-stamp {
   position: absolute;
-  top: calc(100% + 4px);
+  top: 50%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 9px 22px;
+  border: 2.5px solid var(--accent-amber);
+  outline: 1px solid var(--accent-amber);
+  outline-offset: 3px;
+  border-radius: var(--radius-xs);
+  background-color: rgba(13, 15, 18, 0.94);
+  color: var(--accent-amber);
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -50%) rotate(-8deg) scale(1.36);
+}
+
+.bf-boarded-stamp .bf-stamp-sub {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  border-top: 1px solid rgba(245, 197, 66, 0.55);
+  padding-top: 3px;
+  width: 100%;
+  text-align: center;
+}
+
+.bf-boarded-stamp.is-visible {
+  animation: bfStampLock 260ms var(--ease-instrument) forwards;
+}
+
+@keyframes bfStampLock {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(-12deg) scale(1.42);
+  }
+  55% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(-7deg) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(-8deg) scale(1);
+  }
+}
+
+/* Horizontal Perforated Tear Seam */
+.bf-perforation {
+  position: relative;
+  height: 20px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--bg-surface);
+  border-left: 1px solid var(--border-hairline);
+  border-right: 1px solid var(--border-hairline);
+  z-index: 2;
+  flex-shrink: 0;
+}
+
+.bf-notch {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background-color: var(--bg-obsidian);
+  border: 1px solid var(--border-hairline);
+}
+
+.bf-notch-left {
+  left: -10px;
+}
+
+.bf-notch-right {
+  right: -10px;
+}
+
+.bf-perf-track {
+  position: relative;
+  width: calc(100% - 22px);
+  height: 2px;
+  border-top: 1px dashed var(--border-strong);
+}
+
+.bf-perf-progress {
+  position: absolute;
+  top: -1px;
   left: 0;
-  right: 0;
-  z-index: 40;
+  width: 100%;
+  height: 2px;
+  background-color: var(--accent-amber);
+  transform-origin: left center;
+  transform: scaleX(var(--tear-progress, 0));
+}
+
+/* Bottom Detachable Boarding Stub */
+.bf-ticket-stub {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px 16px;
   background-color: var(--bg-surface-elevated);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  border-top: 2px solid var(--border-strong);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  transform-origin: left top;
+  transition:
+    transform 240ms var(--ease-instrument),
+    opacity 240ms var(--ease-instrument),
+    border-color var(--dur-fast) var(--ease-instrument);
+}
+
+.bf-ticket-stub:hover:not(.is-disabled):not(.is-detached) {
+  border-color: var(--accent-amber);
+  border-top-color: var(--accent-amber);
+}
+
+.bf-ticket-stub:focus-visible {
+  outline: 1px solid var(--accent-amber);
+  outline-offset: 2px;
+}
+
+.bf-ticket-stub.is-dragging {
+  cursor: grabbing;
+  border-color: var(--accent-amber);
+  border-top-color: var(--accent-amber);
+}
+
+.bf-ticket-stub.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.bf-ticket-stub.is-detached {
+  transform: translate(12px, 34px) rotate(4.2deg);
+  opacity: 0.14;
+  transition:
+    transform 390ms cubic-bezier(0.32, 0, 0.2, 1),
+    opacity 390ms cubic-bezier(0.32, 0, 0.2, 1);
+  pointer-events: none;
+}
+
+.bf-stub-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.bf-stub-route-group {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.bf-stub-route {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: 0.05em;
+}
+
+.bf-stub-flight {
+  font-size: 11px;
+  color: var(--text-muted);
+  letter-spacing: 0.06em;
+}
+
+.bf-stub-meta-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bf-stub-mini {
+  font-size: 10px;
+  color: var(--text-muted);
+  letter-spacing: 0.05em;
+}
+
+.bf-stub-mini strong {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.bf-stub-mini strong.bf-val-amber {
+  color: var(--accent-amber);
+}
+
+.bf-stub-barcode-wrap {
+  padding: 8px 0;
+  border-top: 1px solid var(--border-hairline);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.bf-barcode {
+  width: 100%;
+  height: 36px;
+  color: var(--text-primary);
+  opacity: 0.9;
+}
+
+.bf-stub-grip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bf-grip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bf-grip-dots {
+  display: flex;
+  gap: 4px;
+}
+
+.bf-grip-dots span {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background-color: var(--border-strong);
+}
+
+.bf-ticket-stub:hover:not(.is-disabled) .bf-grip-dots span,
+.bf-ticket-stub.is-dragging .bf-grip-dots span {
+  background-color: var(--accent-amber);
+}
+
+.bf-grip-cue {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--accent-amber);
+  text-align: center;
+}
+
+.bf-tear-meter {
+  width: 100%;
+  height: 3px;
+  background-color: var(--bg-obsidian);
+  border-radius: var(--radius-xs);
   overflow: hidden;
 }
 
-.bf-airport-search-wrap {
-  padding: var(--space-2);
+.bf-tear-meter-fill {
+  height: 100%;
+  background-color: var(--accent-amber);
+}
+
+/* =====================================================================
+   MODALS (AIRPORT SEARCH + SEAT MAP) — FLAT MATTE, ZERO BLUR
+   ===================================================================== */
+
+.bf-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background-color: rgba(7, 9, 12, 0.8);
+}
+
+.bf-modal {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.bf-airport-modal {
+  max-width: 560px;
+  max-height: min(82vh, 580px);
+}
+
+.bf-seat-modal {
+  max-width: 460px;
+}
+
+.bf-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 12px 16px;
+  background-color: var(--bg-obsidian);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.bf-modal-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.bf-modal-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: var(--tracking-board);
+  color: var(--accent-amber);
+}
+
+.bf-modal-count {
+  font-size: 10px;
+  letter-spacing: var(--tracking-label);
+  color: var(--text-muted);
+}
+
+.bf-modal-close {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+  background-color: var(--bg-surface);
+  color: var(--text-muted);
+  transition:
+    border-color var(--dur-fast) var(--ease-instrument),
+    color var(--dur-fast) var(--ease-instrument);
+}
+
+.bf-modal-close:hover {
+  border-color: var(--accent-amber);
+  color: var(--text-primary);
+}
+
+/* Airport Modal Body */
+.bf-airport-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--border-hairline);
 }
 
 .bf-airport-search {
   width: 100%;
-  padding: 7px 10px;
-  font-size: var(--text-sm);
+  height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
   background-color: var(--bg-obsidian);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-xs);
@@ -325,14 +1276,54 @@
   border-color: var(--accent-amber);
 }
 
+.bf-region-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.bf-region-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: var(--tracking-label);
+  color: var(--text-muted);
+  background-color: var(--bg-obsidian);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+  transition:
+    color var(--dur-fast) var(--ease-instrument),
+    border-color var(--dur-fast) var(--ease-instrument),
+    background-color var(--dur-fast) var(--ease-instrument);
+}
+
+.bf-region-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.bf-region-btn.is-active {
+  border-color: var(--accent-amber);
+  background-color: var(--accent-amber-soft);
+  color: var(--accent-amber);
+}
+
+.bf-region-count {
+  opacity: 0.7;
+}
+
 .bf-airport-list {
-  max-height: 220px;
+  flex: 1;
   overflow-y: auto;
+  min-height: 180px;
 }
 
 .bf-airport-empty {
-  padding: var(--space-4);
-  font-size: var(--text-sm);
+  padding: 36px 16px;
+  font-size: 12px;
   color: var(--text-muted);
   text-align: center;
 }
@@ -340,10 +1331,10 @@
 .bf-airport-option {
   width: 100%;
   display: grid;
-  grid-template-columns: 42px minmax(0, 1fr) auto;
-  gap: var(--space-2);
+  grid-template-columns: 46px minmax(0, 1fr) auto;
+  gap: 10px;
   align-items: center;
-  padding: 8px 10px;
+  padding: 9px 16px;
   text-align: left;
   border-bottom: 1px solid var(--border-hairline);
   transition: background-color var(--dur-fast) var(--ease-instrument);
@@ -359,8 +1350,8 @@
 }
 
 .bf-option-iata {
-  font-size: var(--text-sm);
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 700;
   color: var(--accent-amber);
 }
 
@@ -371,8 +1362,8 @@
 }
 
 .bf-option-city {
-  font-size: var(--text-xs);
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -390,187 +1381,30 @@
 .bf-option-region {
   font-size: 10px;
   color: var(--text-muted);
-  padding: 1px 5px;
+  padding: 2px 6px;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-xs);
 }
 
-.bf-swap-btn {
-  height: 44px;
-  width: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background-color: var(--bg-obsidian);
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  margin-bottom: 9px;
-  transition: border-color var(--dur-fast) var(--ease-instrument),
-    color var(--dur-fast) var(--ease-instrument);
-}
-
-.bf-swap-btn:hover {
-  border-color: var(--accent-amber);
-  color: var(--accent-amber);
-}
-
-.bf-route-meta-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-top: var(--space-4);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border-hairline);
-}
-
-.bf-route-stats {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.bf-stat-item {
-  font-size: var(--text-xs);
-  color: var(--text-primary);
-  letter-spacing: 0.04em;
-}
-
-.bf-stat-sep {
-  color: var(--border-strong);
-  font-size: var(--text-xs);
-}
-
-.bf-pace-badge {
-  font-size: 10px;
-  padding: 2px 7px;
-  border-radius: var(--radius-xs);
-  letter-spacing: var(--tracking-label);
-  border: 1px solid var(--border-hairline);
-}
-
-.bf-pace-badge.is-real {
-  color: var(--status-nominal);
-  border-color: rgba(76, 175, 125, 0.45);
-  background-color: rgba(76, 175, 125, 0.1);
-}
-
-.bf-pace-badge.is-scaled {
-  color: var(--accent-amber);
-  border-color: rgba(245, 197, 66, 0.45);
-  background-color: var(--accent-amber-soft);
-}
-
-.bf-random-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 11px;
-  font-size: var(--text-xs);
-  color: var(--text-primary);
-  background-color: var(--bg-obsidian);
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-xs);
-  letter-spacing: 0.04em;
-  transition: border-color var(--dur-fast) var(--ease-instrument),
-    color var(--dur-fast) var(--ease-instrument);
-}
-
-.bf-random-btn:hover {
-  border-color: var(--accent-amber);
-  color: var(--accent-amber);
-}
-
-/* Recommended Routes */
-.bf-recs {
-  margin-top: var(--space-4);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--border-hairline);
-}
-
-.bf-recs-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-2);
-}
-
-.bf-rec-card {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: var(--space-3);
-  background-color: var(--bg-obsidian);
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-sm);
-  text-align: left;
-  transition: border-color var(--dur-fast) var(--ease-instrument),
-    background-color var(--dur-fast) var(--ease-instrument);
-}
-
-.bf-rec-card:hover {
-  border-color: var(--border-strong);
-}
-
-.bf-rec-card.is-active {
-  border-color: var(--accent-amber);
-  background-color: var(--accent-amber-soft);
-}
-
-.bf-rec-top,
-.bf-rec-bottom {
+/* Seat Map Modal Body */
+.bf-seat-modal-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.bf-rec-route {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.bf-arrow {
-  color: var(--accent-amber);
-}
-
-.bf-rec-time {
-  font-size: 11px;
-  color: var(--accent-amber);
-}
-
-.bf-rec-city {
-  font-size: 11px;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.bf-rec-dist {
-  font-size: 10px;
-  color: var(--text-muted);
-}
-
-/* Seat & Intent split */
-.bf-split-panels {
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  gap: var(--space-4);
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-hairline);
 }
 
 .bf-row-stepper {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 8px;
 }
 
 .bf-step-btn {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -578,7 +1412,7 @@
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-xs);
   color: var(--text-primary);
-  font-size: var(--text-sm);
+  font-size: 14px;
 }
 
 .bf-step-btn:hover:not(:disabled) {
@@ -586,23 +1420,26 @@
   color: var(--accent-amber);
 }
 
-.bf-selected-seat {
-  min-width: 34px;
-  text-align: center;
-  font-size: var(--text-sm);
+.bf-row-range {
+  font-size: 11px;
+  color: var(--text-muted);
+  letter-spacing: var(--tracking-label);
+}
+
+.bf-seat-modal-status {
+  font-size: 11px;
   font-weight: 600;
-  color: var(--accent-amber);
+  color: var(--text-muted);
+  letter-spacing: var(--tracking-label);
 }
 
 .bf-cabin-grid {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   align-items: center;
-  padding: var(--space-3) var(--space-2);
+  padding: 16px;
   background-color: var(--bg-obsidian);
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-sm);
   overflow-x: auto;
 }
 
@@ -635,7 +1472,7 @@
 
 .bf-seat-cell {
   width: 28px;
-  height: 24px;
+  height: 26px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -644,7 +1481,8 @@
   background-color: var(--bg-surface);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-xs);
-  transition: border-color var(--dur-fast) var(--ease-instrument),
+  transition:
+    border-color var(--dur-fast) var(--ease-instrument),
     background-color var(--dur-fast) var(--ease-instrument),
     color var(--dur-fast) var(--ease-instrument);
 }
@@ -666,10 +1504,18 @@
   font-weight: 700;
 }
 
+.bf-seat-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border-hairline);
+}
+
 .bf-seat-legend {
   display: flex;
-  gap: var(--space-4);
-  margin-top: var(--space-3);
+  gap: 14px;
   font-size: 11px;
   color: var(--text-muted);
 }
@@ -693,625 +1539,23 @@
   border-color: var(--accent-amber);
 }
 
-/* Intent Chips */
-.bf-intent-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.bf-intent-chip-wrap {
-  display: inline-flex;
-  align-items: center;
-  background-color: var(--bg-obsidian);
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-xs);
-  transition: border-color var(--dur-fast) var(--ease-instrument);
-}
-
-.bf-intent-chip-wrap:hover {
-  border-color: var(--border-strong);
-}
-
-.bf-intent-chip-wrap.is-active {
-  border-color: var(--accent-amber);
-  background-color: var(--accent-amber-soft);
-}
-
-.bf-intent-chip {
-  padding: 6px 12px;
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-}
-
-.bf-intent-chip.is-active {
-  color: var(--accent-amber);
-  font-weight: 600;
-}
-
-.bf-intent-remove {
-  padding: 6px 8px 6px 0;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-
-.bf-intent-remove:hover {
-  color: var(--status-alert);
-}
-
-.bf-intent-add {
-  padding: 6px 11px;
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-xs);
-}
-
-.bf-intent-add:hover {
-  border-color: var(--accent-amber);
-  color: var(--accent-amber);
-}
-
-.bf-tag-form {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.bf-tag-input {
-  width: 112px;
-  padding: 5px 8px;
-  font-size: var(--text-xs);
-  background-color: var(--bg-obsidian);
-  border: 1px solid var(--accent-amber);
-  border-radius: var(--radius-xs);
-  color: var(--text-primary);
-}
-
-.bf-tag-confirm {
-  padding: 5px 9px;
-  font-size: var(--text-xs);
+.bf-seat-done-btn {
+  height: 28px;
+  padding: 0 14px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
   background-color: var(--accent-amber);
   color: var(--text-inverse);
-  font-weight: 600;
   border-radius: var(--radius-xs);
 }
 
 /* =====================================================================
-   AUTHENTIC HORIZONTAL BOARDING PASS WITH PERFORATED STUB & STAMP
+   MOBILE STICKY BOTTOM BOARD BAR (HIDDEN ON DESKTOP >= 900px)
    ===================================================================== */
 
-.bf-ticket-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  margin-top: var(--space-2);
-}
-
-.bf-ticket-section-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: 0 2px;
-}
-
-.bf-ticket {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 20px 238px;
-  align-items: stretch;
-  position: relative;
-  font-variant-numeric: tabular-nums;
-}
-
-/* Main Pass */
-.bf-ticket-main {
-  position: relative;
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-hairline);
-  border-right: none;
-  border-radius: var(--radius-md) 0 0 var(--radius-md);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.bf-ticket-stripe {
-  height: 4px;
-  background-color: var(--accent-amber);
-}
-
-.bf-stub-stripe {
-  background-color: var(--border-strong);
-}
-
-.bf-ticket-stub:hover:not(.is-disabled):not(.is-detached) .bf-stub-stripe,
-.bf-ticket-stub.is-dragging .bf-stub-stripe {
-  background-color: var(--accent-amber);
-}
-
-.bf-ticket-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-6);
-  border-bottom: 1px solid var(--border-hairline);
-}
-
-.bf-ticket-brand {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.bf-pass-kind {
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  color: var(--accent-amber);
-}
-
-.bf-carrier {
-  color: var(--text-muted);
-}
-
-.bf-ticket-head-right {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-6);
-}
-
-.bf-head-metric {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.bf-head-metric.is-right {
-  text-align: right;
-}
-
-.bf-pass-flight {
-  font-size: var(--text-md);
-  font-weight: 700;
-  color: var(--text-primary);
-  letter-spacing: 0.08em;
-}
-
-.bf-pass-date {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--text-primary);
-  letter-spacing: 0.06em;
-  margin-top: 2px;
-}
-
-/* Route Banner */
-.bf-ticket-route {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  gap: var(--space-5);
-  align-items: center;
-  padding: var(--space-5) var(--space-6);
-  border-bottom: 1px solid var(--border-hairline);
-}
-
-.bf-pass-endpoint {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.bf-pass-endpoint.is-right {
-  text-align: right;
-  align-items: flex-end;
-}
-
-.bf-pass-iata {
-  font-size: clamp(2rem, 4vw, 2.75rem);
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  line-height: 1;
-  color: var(--text-primary);
-}
-
-.bf-pass-city {
-  font-size: var(--text-sm);
-  font-weight: 500;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 240px;
-}
-
-.bf-pass-rwy {
-  font-size: 10px;
-  color: var(--text-muted);
-  letter-spacing: var(--tracking-label);
-}
-
-.bf-pass-connector {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--accent-amber);
-}
-
-.bf-conn-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  border: 1.5px solid var(--accent-amber);
-  background-color: var(--bg-obsidian);
-}
-
-.bf-conn-dot.is-dest {
-  background-color: var(--accent-amber);
-}
-
-.bf-conn-line {
-  width: clamp(24px, 6vw, 64px);
-  height: 1px;
-  background-color: var(--border-strong);
-}
-
-.bf-conn-plane {
-  transform: rotate(90deg);
-}
-
-/* Instrument Grid */
-.bf-ticket-fields {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: var(--space-4) var(--space-3);
-  padding: var(--space-4) var(--space-6);
-}
-
-.bf-pass-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.bf-pass-val {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.bf-val-amber {
-  color: var(--accent-amber);
-}
-
-.bf-gate-label-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.bf-gate-reroll {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-muted);
-  padding: 1px;
-  border-radius: var(--radius-xs);
-  transition: color var(--dur-fast) var(--ease-instrument);
-}
-
-.bf-gate-reroll:hover {
-  color: var(--accent-amber);
-}
-
-.bf-gate-value {
-  font-size: var(--text-sm);
-  font-weight: 700;
-  color: var(--accent-amber);
-  text-align: left;
-  padding: 0;
-  letter-spacing: 0.06em;
-  border-bottom: 1px dashed rgba(245, 197, 66, 0.45);
-  width: fit-content;
-}
-
-.bf-gate-value:hover {
-  border-bottom-color: var(--accent-amber);
-}
-
-.bf-gate-form {
-  display: inline-flex;
-}
-
-.bf-gate-input {
-  width: 58px;
-  padding: 1px 4px;
-  font-size: var(--text-sm);
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  color: var(--accent-amber);
-  background-color: var(--bg-obsidian);
-  border: 1px solid var(--accent-amber);
-  border-radius: var(--radius-xs);
-}
-
-.bf-ticket-footer {
-  margin-top: auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: 8px var(--space-6);
-  background-color: var(--bg-obsidian);
-  border-top: 1px solid var(--border-hairline);
-}
-
-.bf-ticket-seq {
-  font-size: 10px;
-  color: var(--text-muted);
-  letter-spacing: var(--tracking-board);
-}
-
-/* BOARDED Ink Stamp */
-.bf-boarded-stamp {
-  position: absolute;
-  top: 50%;
-  right: 34px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: 8px 18px;
-  border: 2.5px solid var(--accent-amber);
-  outline: 1px solid var(--accent-amber);
-  outline-offset: 3px;
-  border-radius: var(--radius-xs);
-  background-color: rgba(13, 15, 18, 0.92);
-  color: var(--accent-amber);
-  font-size: 22px;
-  font-weight: 800;
-  letter-spacing: 0.2em;
-  pointer-events: none;
-  opacity: 0;
-  transform: translateY(-50%) rotate(-8deg) scale(1.38);
-}
-
-.bf-boarded-stamp .bf-stamp-sub {
-  font-size: 9px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  border-top: 1px solid rgba(245, 197, 66, 0.55);
-  padding-top: 3px;
-  width: 100%;
-  text-align: center;
-}
-
-.bf-boarded-stamp.is-visible {
-  animation: bfStampLock 260ms var(--ease-instrument) forwards;
-}
-
-@keyframes bfStampLock {
-  0% {
-    opacity: 0;
-    transform: translateY(-50%) rotate(-12deg) scale(1.42);
-  }
-  55% {
-    opacity: 1;
-    transform: translateY(-50%) rotate(-7deg) scale(0.97);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(-50%) rotate(-8deg) scale(1);
-  }
-}
-
-/* Vertical Perforated Tear Seam */
-.bf-perforation {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background-color: var(--bg-surface);
-  border-top: 1px solid var(--border-hairline);
-  border-bottom: 1px solid var(--border-hairline);
-  z-index: 2;
-}
-
-.bf-notch {
-  position: absolute;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background-color: var(--bg-obsidian);
-  border: 1px solid var(--border-hairline);
-  left: 50%;
-  transform: translateX(-50%);
-}
-
-.bf-notch-top {
-  top: -10px;
-}
-
-.bf-notch-bottom {
-  bottom: -10px;
-}
-
-.bf-perf-track {
-  position: relative;
-  width: 2px;
-  height: calc(100% - 22px);
-  border-left: 1px dashed var(--border-strong);
-}
-
-.bf-perf-progress {
-  position: absolute;
-  top: 0;
-  left: -1px;
-  width: 2px;
-  height: 100%;
-  background-color: var(--accent-amber);
-  transform-origin: top center;
-  transform: scaleY(var(--tear-progress, 0));
-}
-
-/* Right Detachable Boarding Stub */
-.bf-ticket-stub {
-  background-color: var(--bg-surface-elevated);
-  border: 1px solid var(--border-hairline);
-  border-left: none;
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  cursor: grab;
-  user-select: none;
-  touch-action: none;
-  transform-origin: left top;
-  transition: transform 240ms var(--ease-instrument),
-    opacity 240ms var(--ease-instrument),
-    border-color var(--dur-fast) var(--ease-instrument);
-}
-
-.bf-ticket-stub:hover:not(.is-disabled):not(.is-detached) {
-  border-color: var(--accent-amber);
-}
-
-.bf-ticket-stub:focus-visible {
-  outline: 1px solid var(--accent-amber);
-  outline-offset: 2px;
-}
-
-.bf-ticket-stub.is-dragging {
-  cursor: grabbing;
-  border-color: var(--accent-amber);
-}
-
-.bf-ticket-stub.is-disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.bf-ticket-stub.is-detached {
-  transform: translate(26px, 44px) rotate(9.5deg);
-  opacity: 0.14;
-  transition: transform 390ms cubic-bezier(0.32, 0, 0.2, 1),
-    opacity 390ms cubic-bezier(0.32, 0, 0.2, 1);
-  pointer-events: none;
-}
-
-.bf-stub-body {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-4);
-}
-
-.bf-stub-top {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--border-hairline);
-}
-
-.bf-stub-route {
-  font-size: var(--text-md);
-  font-weight: 700;
-  color: var(--text-primary);
-  letter-spacing: 0.05em;
-}
-
-.bf-stub-flight {
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-  letter-spacing: 0.08em;
-}
-
-.bf-stub-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
-}
-
-.bf-stub-metric {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.bf-stub-val {
-  font-size: var(--text-md);
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
-.bf-stub-barcode-wrap {
-  padding: var(--space-2) 0;
-  border-top: 1px solid var(--border-hairline);
-  border-bottom: 1px solid var(--border-hairline);
-}
-
-.bf-barcode {
-  width: 100%;
-  height: 30px;
-  color: var(--text-primary);
-  opacity: 0.88;
-}
-
-.bf-stub-grip {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-}
-
-.bf-grip-dots {
-  display: flex;
-  gap: 4px;
-}
-
-.bf-grip-dots span {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background-color: var(--border-strong);
-}
-
-.bf-ticket-stub:hover:not(.is-disabled) .bf-grip-dots span,
-.bf-ticket-stub.is-dragging .bf-grip-dots span {
-  background-color: var(--accent-amber);
-}
-
-.bf-grip-cue {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  color: var(--accent-amber);
-  text-align: center;
-}
-
-.bf-tear-meter {
-  width: 100%;
-  height: 3px;
-  background-color: var(--bg-obsidian);
-  border-radius: var(--radius-xs);
-  overflow: hidden;
-}
-
-.bf-tear-meter-fill {
-  height: 100%;
-  background-color: var(--accent-amber);
+.bf-mobile-bar {
+  display: none;
 }
 
 /* Reduced motion */
@@ -1325,126 +1569,159 @@
 
   .bf-boarded-stamp.is-visible {
     opacity: 1;
-    transform: translateY(-50%) rotate(-8deg) scale(1);
+    transform: translate(-50%, -50%) rotate(-8deg) scale(1);
   }
 }
 
-/* Responsive */
-@media (max-width: 960px) {
-  .bf-ticket-fields {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
+/* =====================================================================
+   COMPACT DESKTOP TUNING (900px – 1180px)
+   ===================================================================== */
 
-@media (max-width: 760px) {
-  .bf-split-panels {
-    grid-template-columns: 1fr;
-  }
-
-  .bf-recs-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  /* Reflow boarding pass cleanly to vertical stub tear */
-  .bf-ticket {
-    grid-template-columns: 1fr;
-  }
-
-  .bf-ticket-main {
-    border-right: 1px solid var(--border-hairline);
-    border-bottom: none;
-    border-radius: var(--radius-md) var(--radius-md) 0 0;
-  }
-
-  .bf-perforation {
-    height: 20px;
-    flex-direction: row;
-    border-top: none;
-    border-bottom: none;
-    border-left: 1px solid var(--border-hairline);
-    border-right: 1px solid var(--border-hairline);
-  }
-
-  .bf-notch {
-    top: 50%;
-    left: auto;
-    transform: translateY(-50%);
-  }
-
-  .bf-notch-top {
-    left: -10px;
-  }
-
-  .bf-notch-bottom {
-    right: -10px;
-  }
-
-  .bf-perf-track {
-    width: calc(100% - 22px);
-    height: 2px;
-    border-left: none;
-    border-top: 1px dashed var(--border-strong);
-  }
-
-  .bf-perf-progress {
-    width: 100%;
-    height: 2px;
-    left: 0;
-    top: -1px;
-    transform-origin: left center;
-    transform: scaleX(var(--tear-progress, 0));
-  }
-
-  .bf-ticket-stub {
-    border-left: 1px solid var(--border-hairline);
-    border-top: none;
-    border-radius: 0 0 var(--radius-md) var(--radius-md);
-  }
-
-  .bf-ticket-stub.is-detached {
-    transform: translateY(28px) rotate(2.2deg);
-  }
-
-  .bf-boarded-stamp {
-    right: 18px;
-    font-size: 18px;
-    padding: 6px 12px;
-  }
-}
-
-@media (max-width: 640px) {
+@media (max-width: 1180px) and (min-width: 900px) {
   .bf-root {
-    padding: var(--space-4);
+    padding: 16px;
   }
 
-  .bf-route-row {
+  .bf-desk {
+    grid-template-columns: minmax(0, 1.32fr) minmax(330px, 1fr);
+    gap: 16px;
+  }
+
+  .bf-conn-line {
+    width: 16px;
+  }
+
+  .bf-random-label {
+    display: none;
+  }
+
+  .bf-random-btn {
+    padding: 0 11px;
+  }
+}
+
+/* =====================================================================
+   MOBILE & TABLET RESPONSIVE (< 900px)
+   ===================================================================== */
+
+@media (max-width: 899px) {
+  .bf-root {
+    min-height: auto;
+    display: block;
+    padding: 14px 16px 0;
+  }
+
+  .bf-desk {
     grid-template-columns: 1fr;
-    gap: var(--space-2);
+    gap: 14px;
+  }
+
+  .bf-mobile-bar {
+    display: flex;
+    position: sticky;
+    bottom: 0;
+    z-index: 30;
+    margin: 14px -16px 0;
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+    background-color: var(--bg-surface);
+    border-top: 1px solid var(--border-strong);
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .bf-mobile-bar-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+
+  .bf-mobile-route {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text-primary);
+    letter-spacing: 0.04em;
+  }
+
+  .bf-mobile-sub {
+    font-size: 10px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .bf-mobile-board-btn {
+    height: 40px;
+    padding: 0 18px;
+    flex-shrink: 0;
+    background-color: var(--accent-amber);
+    color: var(--text-inverse);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    border-radius: var(--radius-xs);
+  }
+
+  .bf-mobile-board-btn:disabled {
+    opacity: 0.5;
+  }
+}
+
+@media (max-width: 580px) {
+  .bf-route-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 36px minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .bf-random-btn {
+    grid-column: 1 / -1;
+    height: 36px;
+    justify-content: center;
+  }
+
+  .bf-airport-trigger {
+    height: 42px;
+    padding: 0 9px;
+    gap: 6px;
+  }
+
+  .bf-airport-iata {
+    font-size: 16px;
   }
 
   .bf-swap-btn {
-    width: 100%;
-    height: 32px;
-    margin-bottom: 0;
+    width: 36px;
+    height: 42px;
   }
 
-  .bf-recs-grid {
+  .bf-duration-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .bf-row-aircraft-seat {
     grid-template-columns: 1fr;
+    gap: 10px;
   }
 
   .bf-ticket-head,
   .bf-ticket-route,
   .bf-ticket-fields,
-  .bf-ticket-footer {
-    padding-left: var(--space-4);
-    padding-right: var(--space-4);
-  }
-
-  .bf-ticket-fields {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .bf-ticket-footer,
+  .bf-ticket-stub {
+    padding-left: 16px;
+    padding-right: 16px;
   }
 
   .bf-conn-line {
     width: 14px;
+  }
+
+  .bf-boarded-stamp {
+    font-size: 19px;
+    padding: 7px 14px;
   }
 }
