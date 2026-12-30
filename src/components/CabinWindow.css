@@ -1,0 +1,280 @@
+/* FlightFocus — Aircraft Cabin Window & Pure Mode
+ * Strict Braun / Dieter Rams matte instrument aesthetic.
+ * Zero backdrop-filter, zero neon glows, zero heavy shadows, zero CSS filter loops.
+ */
+
+.ff-window {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 260px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--bg-obsidian);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ff-window--compact {
+  min-height: 180px;
+}
+
+/* Cabin wall surround — subtly dimmed by shade level via CSS var --shade-level */
+.ff-window__wall {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(14px, 3.8%, 34px);
+  background: radial-gradient(
+    ellipse 72% 76% at 50% 50%,
+    #181C24 0%,
+    #12151B 62%,
+    #0C0E12 100%
+  );
+}
+
+.ff-window--compact .ff-window__wall {
+  padding: clamp(10px, 4%, 18px);
+}
+
+/* Matte ambient light tint driven by shade opening (flat opacity shift, no blur) */
+.ff-window__ambient-dim {
+  position: absolute;
+  inset: 0;
+  background-color: #07080A;
+  pointer-events: none;
+  transition: opacity var(--dur-normal) var(--ease-instrument);
+}
+
+/* Outer cabin window bezel (rounded aircraft squircle) */
+.ff-window__bezel {
+  position: relative;
+  width: min(100%, 760px);
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 4 / 3;
+  padding: clamp(10px, 2.2%, 18px);
+  border-radius: 26% / 32%;
+  background: linear-gradient(160deg, #212630 0%, #151920 52%, #0F1217 100%);
+  border: 1px solid #2A303C;
+  display: flex;
+  align-items: stretch;
+  justify-content: stretch;
+  z-index: 1;
+}
+
+.ff-window--compact .ff-window__bezel {
+  width: auto;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  padding: 7px;
+  border-radius: 24% / 29%;
+}
+
+/* Inner recessed bezel bevel */
+.ff-window__frame {
+  position: relative;
+  flex: 1 1 auto;
+  border-radius: 23% / 29%;
+  background-color: #0B0D10;
+  border: 1px solid #232833;
+  overflow: hidden;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.ff-window--compact .ff-window__frame {
+  border-radius: 21% / 26%;
+}
+
+.ff-window__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Subtle inner glass rim highlight (pure hairline, no blur) */
+.ff-window__glass-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1px solid rgba(234, 236, 239, 0.08);
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* Interactive ribbed window shade */
+.ff-window__shade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 0%;
+  z-index: 2;
+  background-image:
+    repeating-linear-gradient(
+      to bottom,
+      #1D222B 0px,
+      #1D222B 3px,
+      #161A22 3px,
+      #161A22 5px,
+      #222731 5px,
+      #222731 6px
+    );
+  border-bottom: 2px solid #2E3542;
+  pointer-events: auto;
+  will-change: height;
+}
+
+.ff-window__shade-handle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -10px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.ff-window__shade-handle:active {
+  cursor: grabbing;
+}
+
+.ff-window__shade-grip {
+  width: 48px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background-color: #2A313D;
+  border: 1px solid #3A4252;
+  transition: border-color var(--dur-fast) var(--ease-instrument),
+    background-color var(--dur-fast) var(--ease-instrument);
+}
+
+.ff-window__frame:focus-visible {
+  outline: 1px solid var(--accent-amber);
+  outline-offset: 2px;
+}
+
+.ff-window__frame:hover .ff-window__shade-grip,
+.ff-window__frame:focus-visible .ff-window__shade-grip,
+.ff-window--dragging-shade .ff-window__shade-grip {
+  border-color: var(--accent-amber);
+  background-color: #323946;
+}
+
+.ff-window--compact .ff-window__shade-grip {
+  width: 34px;
+  height: 4px;
+}
+
+/* Subtle bottom-right shade readout (only shown subtly when dragging or hovering) */
+.ff-window__shade-indicator {
+  position: absolute;
+  bottom: var(--space-2);
+  right: var(--space-2);
+  z-index: 4;
+  padding: 3px 7px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-instrument);
+}
+
+.ff-window:hover .ff-window__shade-indicator,
+.ff-window--dragging-shade .ff-window__shade-indicator {
+  opacity: 1;
+}
+
+.ff-window--compact .ff-window__shade-indicator {
+  display: none;
+}
+
+/* Pure distraction-free mode — zero canvas, zero RAF */
+.ff-window--pure {
+  background-color: var(--bg-obsidian);
+  border: 1px solid var(--border-hairline);
+  padding: var(--space-8);
+}
+
+.ff-pure {
+  width: 100%;
+  max-width: 520px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-5);
+  text-align: center;
+}
+
+.ff-pure__route {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: var(--tracking-board);
+  text-transform: uppercase;
+  color: var(--text-primary);
+}
+
+.ff-pure__arrow {
+  color: var(--accent-amber);
+}
+
+.ff-pure__timer {
+  font-family: var(--font-mono);
+  font-size: clamp(3rem, 9vw, 5.25rem);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ff-pure__rule {
+  width: 64px;
+  height: 1px;
+  background-color: var(--border-strong);
+}
+
+.ff-pure__meta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.ff-pure__phase {
+  color: var(--accent-amber);
+}
+
+.ff-pure__sep {
+  color: var(--border-strong);
+}

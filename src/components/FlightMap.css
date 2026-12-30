@@ -1,0 +1,160 @@
+/* FlightFocus — Offline Route Map & 3D Orthographic Globe
+ * Strict Braun / Dieter Rams matte instrument styling.
+ * No blur filters, no neon glows, no heavy box-shadows.
+ */
+
+.ff-map {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 220px;
+  background-color: var(--bg-obsidian);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ff-map--compact {
+  min-height: 148px;
+}
+
+.ff-map__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.ff-map--interactive.ff-map--globe .ff-map__canvas {
+  cursor: grab;
+}
+
+.ff-map--interactive.ff-map--globe.ff-map--dragging .ff-map__canvas {
+  cursor: grabbing;
+}
+
+/* Top-right projection switcher (GLOBE / 2D) */
+.ff-map__controls {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  z-index: 2;
+  pointer-events: none;
+}
+
+.ff-map__controls > * {
+  pointer-events: auto;
+}
+
+.ff-map__toggle {
+  display: inline-flex;
+  align-items: stretch;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+}
+
+.ff-map__toggle-btn {
+  padding: 4px 9px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--text-muted);
+  background-color: transparent;
+  border: 0;
+  border-right: 1px solid var(--border-hairline);
+  line-height: 1.2;
+  transition: color var(--dur-fast) var(--ease-instrument),
+    background-color var(--dur-fast) var(--ease-instrument);
+}
+
+.ff-map__toggle-btn:last-child {
+  border-right: 0;
+}
+
+.ff-map__toggle-btn:hover:not(.ff-map__toggle-btn--active) {
+  color: var(--text-primary);
+  background-color: var(--bg-surface-elevated);
+}
+
+.ff-map__toggle-btn--active {
+  color: var(--text-inverse);
+  background-color: var(--accent-amber);
+  font-weight: 600;
+}
+
+.ff-map__recenter {
+  position: absolute;
+  bottom: var(--space-2);
+  right: var(--space-2);
+  z-index: 2;
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--accent-amber);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  line-height: 1.2;
+  transition: border-color var(--dur-fast) var(--ease-instrument),
+    background-color var(--dur-fast) var(--ease-instrument);
+}
+
+.ff-map__recenter:hover {
+  border-color: var(--accent-amber);
+  background-color: var(--bg-surface-elevated);
+}
+
+/* Subtle bottom-left mode/hint micro-label */
+.ff-map__caption {
+  position: absolute;
+  bottom: var(--space-2);
+  left: var(--space-2);
+  z-index: 2;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 7px;
+  background-color: rgba(13, 15, 18, 0.88);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ff-map__caption-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-amber);
+}
+
+.ff-map--compact .ff-map__toggle-btn {
+  padding: 3px 7px;
+  font-size: 9px;
+}
+
+.ff-map--compact .ff-map__recenter {
+  padding: 3px 6px;
+  font-size: 9px;
+}
+
+.ff-map--compact .ff-map__caption {
+  display: none;
+}
