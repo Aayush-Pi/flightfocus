@@ -1,1063 +1,1307 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import {
-  geoDistance,
-  geoGraticule10,
-  geoInterpolate,
-  geoNaturalEarth1,
-  geoOrthographic,
-  geoPath,
-  type GeoPermissibleObjects,
-  type GeoProjection,
-} from 'd3-geo';
-import { feature, mesh } from 'topojson-client';
-import countriesTopo from 'world-atlas/countries-110m.json';
-import type { Airport, FlightMapProps, FlightPhase, GeoPoint } from '../types';
+  AttributionControl,
+  LngLatBounds,
+  Map as MapLibreMap,
+  Marker,
+  setWorkerUrl,
+  type ErrorEvent,
+  type GeoJSONSource,
+  type SkySpecification,
+  type StyleSpecification,
+} from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import {
+  buildFlightRouteGeoJson,
+  buildHistoryRoutesGeoJson,
+  getActiveRunwayHeading,
+  getRunwayVectorEndpoints,
+  haversineDistanceKm,
+  initialBearingDeg,
+  kmToNm,
+} from '../engine/flightMath';
+import type {
+  AircraftMarkerHandle,
+  Airport,
+  FlightMapProps,
+  FlightPhase,
+  MapStyleId,
+} from '../types';
+import { createAircraftMarkerDom } from './aircraftIcons';
 import './FlightMap.css';
 
-/* Parse bundled offline TopoJSON strictly once at module load */
-type TopoInput = Parameters<typeof feature>[0];
-type TopoGeom = Parameters<typeof feature>[1];
-type MeshInput = Parameters<typeof mesh>[0];
-type MeshGeom = Parameters<typeof mesh>[1];
+if (typeof window !== 'undefined') {
+  setWorkerUrl(maplibreWorkerUrl);
+}
 
-const topoObjects = countriesTopo.objects as unknown as {
-  countries: TopoGeom & MeshGeom;
-  land: TopoGeom;
+const UPDATE_THROTTLE_MS = 65; // ~15 Hz cap for gentle CPU/GPU usage
+const HUB_VISIBLE_MAX_ZOOM = 6.0;
+const DEPARTURE_PHASES = new Set<FlightPhase>(['BOARDING', 'TAXI', 'TAKEOFF_CLIMB']);
+const ARRIVAL_PHASES = new Set<FlightPhase>(['DESCENT', 'LANDING']);
+
+const STYLE_OPTIONS: ReadonlyArray<{ id: MapStyleId; label: string }> = [
+  { id: 'dark', label: 'DARK' },
+  { id: 'fiord', label: 'FIORD' },
+  { id: 'satellite', label: 'SAT' },
+];
+
+const REMOTE_STYLE_URLS: Record<'dark' | 'fiord', string> = {
+  dark: 'https://tiles.openfreemap.org/styles/dark',
+  fiord: 'https://tiles.openfreemap.org/styles/fiord',
 };
 
-const LAND_GEO = feature(
-  countriesTopo as unknown as TopoInput,
-  topoObjects.land
-) as unknown as GeoPermissibleObjects;
+const SATELLITE_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {
+    'esri-imagery': {
+      type: 'raster',
+      tiles: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+      attribution: 'Esri, Maxar, Earthstar Geographics',
+    },
+  },
+  layers: [
+    {
+      id: 'ff-satellite-bg',
+      type: 'background',
+      paint: {
+        'background-color': '#090B0E',
+      },
+    },
+    {
+      id: 'ff-satellite-imagery',
+      type: 'raster',
+      source: 'esri-imagery',
+      paint: {
+        'raster-saturation': -0.18,
+        'raster-contrast': 0.08,
+        'raster-brightness-max': 0.88,
+        'raster-fade-duration': 150,
+      },
+    },
+  ],
+};
 
-const BORDERS_GEO = mesh(
-  countriesTopo as unknown as MeshInput,
-  topoObjects.countries,
-  (a, b) => a !== b
-) as unknown as GeoPermissibleObjects;
+const OFFLINE_FALLBACK_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {},
+  layers: [
+    {
+      id: 'ff-offline-bg',
+      type: 'background',
+      paint: {
+        'background-color': '#090B0E',
+      },
+    },
+  ],
+};
 
-const GRATICULE_GEO = geoGraticule10() as GeoPermissibleObjects;
-const SPHERE_GEO: GeoPermissibleObjects = { type: 'Sphere' };
+const SRC_COMPLETED = 'ff-route-completed';
+const SRC_REMAINING = 'ff-route-remaining';
+const SRC_RUNWAYS = 'ff-runways';
+const SRC_HISTORY_ROUTES = 'ff-history-routes';
+const SRC_HISTORY_AIRPORTS = 'ff-history-airports';
 
-const FRAME_INTERVAL_MS = 1000 / 30;
-const DEG2RAD = Math.PI / 180;
-const RAD2DEG = 180 / Math.PI;
-const EARTH_RADIUS_KM = 6371;
+const LYR_HISTORY_ROUTES = 'ff-layer-history-routes';
+const LYR_HISTORY_AIRPORTS = 'ff-layer-history-airports';
+const LYR_REMAINING = 'ff-layer-route-remaining';
+const LYR_COMPLETED = 'ff-layer-route-completed';
+const LYR_RUNWAYS = 'ff-layer-runways';
 
-const PALETTE = {
-  ocean: '#0D0F12',
-  oceanDeep: '#090B0E',
-  oceanHorizon: '#13171F',
-  land: '#181C23',
-  coast: '#2B323E',
-  border: '#242A34',
-  graticule: '#1A1F28',
-  rim: '#262C37',
-  amber: '#F5C542',
-  amberSoft: 'rgba(245, 197, 66, 0.34)',
-  white: '#EAECEF',
-  muted: '#8A93A2',
-  runway: 'rgba(245, 197, 66, 0.65)',
-  badgeBg: '#0D0F12',
-  badgeBorder: '#262C37',
-} as const;
-
-const DEPARTURE_PHASES = new Set<FlightPhase>(['TAXI', 'TAKEOFF_CLIMB']);
-const ARRIVAL_PHASES = new Set<FlightPhase>(['DESCENT', 'LANDING']);
+const EMPTY_FEATURE_COLLECTION = {
+  type: 'FeatureCollection' as const,
+  features: [],
+};
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
 }
 
-/** Normalize longitude to [-180, 180] */
-function normLon(lon: number): number {
-  let l = ((lon + 180) % 360 + 360) % 360 - 180;
-  if (l === -180 && lon > 0) l = 180;
-  return l;
-}
-
-/** Compute a destination point given origin, bearing (deg), and angular distance (deg) */
-function offsetGeoPoint(
-  latDeg: number,
-  lonDeg: number,
-  bearingDeg: number,
-  angularDeg: number
-): [number, number] {
-  const lat1 = latDeg * DEG2RAD;
-  const lon1 = lonDeg * DEG2RAD;
-  const brng = bearingDeg * DEG2RAD;
-  const d = angularDeg * DEG2RAD;
-
-  const sinLat1 = Math.sin(lat1);
-  const cosLat1 = Math.cos(lat1);
-  const sinD = Math.sin(d);
-  const cosD = Math.cos(d);
-
-  const lat2 = Math.asin(clamp(sinLat1 * cosD + cosLat1 * sinD * Math.cos(brng), -1, 1));
-  const lon2 =
-    lon1 + Math.atan2(Math.sin(brng) * sinD * cosLat1, cosD - sinLat1 * Math.sin(lat2));
-
-  return [normLon(lon2 * RAD2DEG), lat2 * RAD2DEG];
-}
-
-/** Build a sampled great-circle GeoJSON LineString between two lon/lat pairs */
-function sampleGreatCircle(
-  from: [number, number],
-  to: [number, number],
-  startT = 0,
-  endT = 1,
-  minSegments = 16
-): GeoPermissibleObjects | null {
-  if (endT <= startT) return null;
-  const distRad = geoDistance(from, to);
-  if (!Number.isFinite(distRad) || distRad < 1e-6) return null;
-
-  const interp = geoInterpolate(from, to);
-  const spanRad = distRad * (endT - startT);
-  const segments = clamp(Math.ceil(spanRad * 48), minSegments, 96);
-  const coords: Array<[number, number]> = [];
-  for (let i = 0; i <= segments; i++) {
-    const t = startT + (endT - startT) * (i / segments);
-    const pt = interp(t);
-    coords.push([pt[0], pt[1]]);
+function getSkyForStyle(styleId: MapStyleId): SkySpecification {
+  if (styleId === 'satellite') {
+    return {
+      'sky-color': '#06080C',
+      'horizon-color': '#2B4058',
+      'fog-color': '#090D14',
+      'sky-horizon-blend': 0.42,
+      'horizon-fog-blend': 0.48,
+      'fog-ground-blend': 0.82,
+      'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 0.85, 6, 0.3, 10, 0],
+    };
+  }
+  if (styleId === 'fiord') {
+    return {
+      'sky-color': '#0A0D12',
+      'horizon-color': '#283648',
+      'fog-color': '#121821',
+      'sky-horizon-blend': 0.4,
+      'horizon-fog-blend': 0.5,
+      'fog-ground-blend': 0.85,
+      'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 0.78, 6, 0.28, 10, 0],
+    };
   }
   return {
-    type: 'LineString',
-    coordinates: coords,
-  } as GeoPermissibleObjects;
+    'sky-color': '#090B0E',
+    'horizon-color': '#1B2533',
+    'fog-color': '#090B0E',
+    'sky-horizon-blend': 0.36,
+    'horizon-fog-blend': 0.45,
+    'fog-ground-blend': 0.86,
+    'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 0.74, 6, 0.24, 10, 0],
+  };
 }
 
-/** Determine whether a lon/lat point is on the visible hemisphere of an orthographic projection */
-function isVisibleOnGlobe(
-  lonLat: [number, number],
-  rotation: [number, number, number]
-): boolean {
-  const center: [number, number] = [-rotation[0], -rotation[1]];
-  return geoDistance(lonLat, center) < Math.PI / 2 - 0.008;
-}
-
-/** Compute circular mean center for a list of airports */
-function computeMeanCenter(airports: Airport[]): [number, number] {
-  if (airports.length === 0) return [20, 20];
-  let x = 0;
-  let y = 0;
-  let z = 0;
-  for (const ap of airports) {
-    const lat = ap.lat * DEG2RAD;
-    const lon = ap.lon * DEG2RAD;
-    const cosLat = Math.cos(lat);
-    x += cosLat * Math.cos(lon);
-    y += cosLat * Math.sin(lon);
-    z += Math.sin(lat);
+function resolveStyleInput(styleId: MapStyleId, offline: boolean): string | StyleSpecification {
+  if (styleId === 'satellite') {
+    return offline ? OFFLINE_FALLBACK_STYLE : SATELLITE_STYLE;
   }
-  const len = Math.sqrt(x * x + y * y + z * z);
-  if (len < 1e-6) return [airports[0].lon, airports[0].lat];
-  return [
-    Math.atan2(y, x) * RAD2DEG,
-    Math.atan2(z, Math.sqrt(x * x + y * y)) * RAD2DEG,
-  ];
+  return offline ? OFFLINE_FALLBACK_STYLE : REMOTE_STYLE_URLS[styleId];
 }
 
-/** Compute shortest target rotation delta for smooth longitude wrapping */
-function shortestAngleDelta(from: number, to: number): number {
-  let diff = ((to - from + 180) % 360 + 360) % 360 - 180;
-  if (diff === -180 && to > from) diff = 180;
-  return diff;
-}
+function polishBaseStyle(map: MapLibreMap, styleId: MapStyleId): void {
+  const style = map.getStyle();
+  if (!style || !Array.isArray(style.layers)) return;
 
-/** Draw crisp minimal directional aircraft glyph centered at (x, y), nose pointing right (0 rad) */
-function drawAircraftGlyph(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  angleRad: number,
-  scale: number
-): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(angleRad);
-  ctx.scale(scale, scale);
+  for (const layer of style.layers) {
+    const id = layer.id.toLowerCase();
+    const srcLayer = String((layer as { 'source-layer'?: string })['source-layer'] ?? '').toLowerCase();
 
-  ctx.beginPath();
-  // Nose -> starboard wing -> aft fuselage -> starboard tail -> tail tip -> port tail -> port wing
-  ctx.moveTo(9.5, 0);
-  ctx.lineTo(3.2, 1.3);
-  ctx.lineTo(-2.6, 8.2);
-  ctx.lineTo(-4.1, 8.2);
-  ctx.lineTo(-1.1, 1.4);
-  ctx.lineTo(-6.1, 1.1);
-  ctx.lineTo(-8.2, 4.1);
-  ctx.lineTo(-9.3, 4.1);
-  ctx.lineTo(-8.0, 0.5);
-  ctx.lineTo(-9.0, 0);
-  ctx.lineTo(-8.0, -0.5);
-  ctx.lineTo(-9.3, -4.1);
-  ctx.lineTo(-8.2, -4.1);
-  ctx.lineTo(-6.1, -1.1);
-  ctx.lineTo(-1.1, -1.4);
-  ctx.lineTo(-4.1, -8.2);
-  ctx.lineTo(-2.6, -8.2);
-  ctx.lineTo(3.2, -1.3);
-  ctx.closePath();
+    // Disable heavy 3D building extrusions on low-end GPUs
+    if (layer.type === 'fill-extrusion') {
+      try {
+        map.setLayoutProperty(layer.id, 'visibility', 'none');
+      } catch {
+        // Ignore immutable layers
+      }
+      continue;
+    }
 
-  ctx.lineWidth = 1.4 / scale;
-  ctx.strokeStyle = PALETTE.ocean;
-  ctx.stroke();
+    // Hide noisy POI / shop / transit icons / park labels for clean FocusFlight aesthetic
+    const isNoise =
+      id.includes('poi') ||
+      id.includes('shop') ||
+      id.includes('amenity') ||
+      id.includes('transit') ||
+      id.includes('housenumber') ||
+      id.includes('building-number') ||
+      id.includes('park-label') ||
+      id.includes('park_label') ||
+      srcLayer === 'poi' ||
+      srcLayer === 'housenumber';
 
-  ctx.fillStyle = PALETTE.amber;
-  ctx.fill();
+    if (isNoise && (layer.type === 'symbol' || layer.type === 'circle')) {
+      try {
+        map.setLayoutProperty(layer.id, 'visibility', 'none');
+      } catch {
+        // Ignore
+      }
+      continue;
+    }
 
-  ctx.restore();
-}
+    if (styleId !== 'dark') continue;
 
-interface LabelBox {
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-}
-
-function boxesOverlap(a: LabelBox, b: LabelBox): boolean {
-  return !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
-}
-
-/** Draw an obsidian/amber IATA badge near a projected screen coordinate */
-function drawAirportBadge(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  code: string,
-  accent: 'origin' | 'destination' | 'history',
-  offsetSide: 'top' | 'bottom' | 'left' | 'right',
-  compact: boolean,
-  placedBoxes: LabelBox[]
-): void {
-  const fontSize = compact ? 9 : 10;
-  ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace`;
-  const textWidth = ctx.measureText(code).width;
-  const padX = compact ? 4 : 5;
-  const boxW = Math.ceil(textWidth + padX * 2);
-  const boxH = compact ? 14 : 16;
-  const gap = compact ? 6 : 8;
-
-  let bx = x - boxW / 2;
-  let by = y - gap - boxH;
-  if (offsetSide === 'bottom') {
-    by = y + gap;
-  } else if (offsetSide === 'left') {
-    bx = x - gap - boxW;
-    by = y - boxH / 2;
-  } else if (offsetSide === 'right') {
-    bx = x + gap;
-    by = y - boxH / 2;
-  }
-
-  const candidate: LabelBox = { x1: bx - 2, y1: by - 2, x2: bx + boxW + 2, y2: by + boxH + 2 };
-  if (accent === 'history') {
-    for (const existing of placedBoxes) {
-      if (boxesOverlap(candidate, existing)) return;
+    try {
+      if (layer.type === 'background') {
+        map.setPaintProperty(layer.id, 'background-color', '#0E1218');
+      } else if (layer.type === 'fill' && (id.includes('water') || srcLayer === 'water')) {
+        map.setPaintProperty(layer.id, 'fill-color', '#0A0D12');
+      } else if (
+        layer.type === 'fill' &&
+        (id.includes('landcover') || id.includes('landuse') || id.includes('park'))
+      ) {
+        map.setPaintProperty(layer.id, 'fill-color', '#141921');
+      } else if (
+        layer.type === 'line' &&
+        (id.includes('boundary') || id.includes('admin') || srcLayer === 'boundary')
+      ) {
+        map.setPaintProperty(layer.id, 'line-color', '#2E3747');
+      } else if (layer.type === 'line' && (id.includes('waterway') || srcLayer === 'waterway')) {
+        map.setPaintProperty(layer.id, 'line-color', '#121822');
+      } else if (layer.type === 'symbol' && (id.includes('city') || id.includes('place'))) {
+        map.setPaintProperty(layer.id, 'text-color', '#949EAD');
+        map.setPaintProperty(layer.id, 'text-halo-color', '#090B0E');
+      }
+    } catch {
+      // Ignore paint properties incompatible with specific OpenFreeMap sublayers
     }
   }
-  placedBoxes.push(candidate);
-
-  ctx.save();
-  ctx.fillStyle = PALETTE.badgeBg;
-  ctx.strokeStyle = accent === 'destination' ? PALETTE.amber : PALETTE.badgeBorder;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.rect(Math.round(bx) + 0.5, Math.round(by) + 0.5, boxW, boxH);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = accent === 'destination' ? PALETTE.amber : PALETTE.white;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(code, bx + boxW / 2, by + boxH / 2 + 0.5);
-  ctx.restore();
 }
 
-/** Draw departure or arrival runway alignment vector */
-function drawRunwayVector(
-  ctx: CanvasRenderingContext2D,
-  projection: GeoProjection,
-  airport: Airport,
-  isArrival: boolean,
-  rotation: [number, number, number] | null,
-  compact: boolean
+function ensureCustomSourcesAndLayers(map: MapLibreMap, compact: boolean): void {
+  const ensureGeoJsonSource = (id: string) => {
+    if (!map.getSource(id)) {
+      map.addSource(id, {
+        type: 'geojson',
+        data: EMPTY_FEATURE_COLLECTION,
+      });
+    }
+  };
+
+  ensureGeoJsonSource(SRC_HISTORY_ROUTES);
+  ensureGeoJsonSource(SRC_HISTORY_AIRPORTS);
+  ensureGeoJsonSource(SRC_REMAINING);
+  ensureGeoJsonSource(SRC_COMPLETED);
+  ensureGeoJsonSource(SRC_RUNWAYS);
+
+  if (!map.getLayer(LYR_HISTORY_ROUTES)) {
+    map.addLayer({
+      id: LYR_HISTORY_ROUTES,
+      type: 'line',
+      source: SRC_HISTORY_ROUTES,
+      layout: {
+        'line-cap': 'round',
+        'line-join': 'round',
+      },
+      paint: {
+        'line-color': '#F5C542',
+        'line-width': [
+          'interpolate',
+          ['linear'],
+          ['coalesce', ['get', 'count'], 1],
+          1,
+          compact ? 1.4 : 1.8,
+          5,
+          compact ? 2.2 : 3.2,
+        ],
+        'line-opacity': [
+          'interpolate',
+          ['linear'],
+          ['coalesce', ['get', 'count'], 1],
+          1,
+          0.42,
+          5,
+          0.86,
+        ],
+      },
+    });
+  }
+
+  if (!map.getLayer(LYR_HISTORY_AIRPORTS)) {
+    map.addLayer({
+      id: LYR_HISTORY_AIRPORTS,
+      type: 'circle',
+      source: SRC_HISTORY_AIRPORTS,
+      paint: {
+        'circle-radius': compact ? 2.5 : 3.5,
+        'circle-color': '#F5C542',
+        'circle-stroke-color': '#0D0F12',
+        'circle-stroke-width': 1.2,
+      },
+    });
+  }
+
+  if (!map.getLayer(LYR_REMAINING)) {
+    map.addLayer({
+      id: LYR_REMAINING,
+      type: 'line',
+      source: SRC_REMAINING,
+      layout: {
+        'line-cap': 'butt',
+        'line-join': 'round',
+      },
+      paint: {
+        'line-color': '#EAECEF',
+        'line-opacity': 0.45,
+        'line-width': compact ? 1.5 : 2,
+        'line-dasharray': [2, 2],
+      },
+    });
+  }
+
+  if (!map.getLayer(LYR_COMPLETED)) {
+    map.addLayer({
+      id: LYR_COMPLETED,
+      type: 'line',
+      source: SRC_COMPLETED,
+      layout: {
+        'line-cap': 'round',
+        'line-join': 'round',
+      },
+      paint: {
+        'line-color': '#F5C542',
+        'line-width': compact ? 2.2 : 3,
+        'line-opacity': 0.96,
+      },
+    });
+  }
+
+  if (!map.getLayer(LYR_RUNWAYS)) {
+    map.addLayer({
+      id: LYR_RUNWAYS,
+      type: 'line',
+      source: SRC_RUNWAYS,
+      layout: {
+        'line-cap': 'square',
+      },
+      paint: {
+        'line-color': '#F5C542',
+        'line-width': compact ? 1.6 : 2.2,
+        'line-opacity': 0.85,
+      },
+    });
+  }
+}
+
+function createActiveAirportMarkerEl(iata: string, compact: boolean): HTMLDivElement {
+  const root = document.createElement('div');
+  root.className = `ff-ap-marker${compact ? ' ff-ap-marker--compact' : ''}`;
+
+  const ring = document.createElement('span');
+  ring.className = 'ff-ap-marker__ring';
+  root.appendChild(ring);
+
+  const dot = document.createElement('span');
+  dot.className = 'ff-ap-marker__dot';
+  root.appendChild(dot);
+
+  const badge = document.createElement('span');
+  badge.className = 'ff-ap-marker__badge';
+  badge.textContent = iata;
+  root.appendChild(badge);
+
+  return root;
+}
+
+function createHubMarkerEl(iata: string, visited = false): HTMLDivElement {
+  const root = document.createElement('div');
+  root.className = `ff-hub-marker${visited ? ' ff-hub-marker--visited' : ''}`;
+
+  const dot = document.createElement('span');
+  dot.className = 'ff-hub-marker__dot';
+  root.appendChild(dot);
+
+  const label = document.createElement('span');
+  label.textContent = iata;
+  root.appendChild(label);
+
+  return root;
+}
+
+function createFallbackAircraftMarkerHandle(): AircraftMarkerHandle {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'ff-aircraft-marker';
+  button.setAttribute('aria-label', 'Aircraft telemetry');
+  button.innerHTML =
+    '<svg class="ff-aircraft-fallback" viewBox="0 0 24 24" aria-hidden="true">' +
+    '<path d="M12 2L14 9L21 13V15L14 12.6V17.6L16.5 19.6V21L12 19.8L7.5 21V19.6L10 17.6V12.6L3 15V13L10 9L12 2Z" fill="#F5C542" stroke="#0D0F12" stroke-width="1"/>' +
+    '</svg>';
+  return {
+    element: button,
+    update: () => {
+      // No-op for fallback icon
+    },
+  };
+}
+
+function computeCruiseZoom(distanceKm: number, compact: boolean): number {
+  if (compact) {
+    if (distanceKm < 900) return 4.1;
+    if (distanceKm < 2200) return 3.3;
+    if (distanceKm < 4800) return 2.5;
+    return 1.9;
+  }
+  if (distanceKm < 900) return 5.5;
+  if (distanceKm < 2200) return 4.8;
+  if (distanceKm < 4800) return 4.25;
+  return 3.85;
+}
+
+function computeDynamicFollowZoom(
+  phase: FlightPhase,
+  altitudeFt: number,
+  distanceTotalKm: number,
+  compact: boolean,
+): number {
+  const cruiseZoom = computeCruiseZoom(distanceTotalKm, compact);
+  if (compact) {
+    return cruiseZoom;
+  }
+
+  const groundZoom = 10.8;
+  if (phase === 'BOARDING' || phase === 'TAXI' || phase === 'ARRIVED') {
+    return groundZoom;
+  }
+  if (phase === 'TAKEOFF_CLIMB') {
+    const t = clamp(altitudeFt / 24_000, 0, 1);
+    return groundZoom + (cruiseZoom - groundZoom) * Math.pow(t, 0.72);
+  }
+  if (phase === 'LANDING') {
+    const t = clamp(altitudeFt / 6_000, 0, 1);
+    return 10.4 - t * 2.2;
+  }
+  if (phase === 'DESCENT') {
+    if (altitudeFt < 20_000) {
+      const t = clamp(altitudeFt / 20_000, 0, 1);
+      return 9.2 + (cruiseZoom - 9.2) * t;
+    }
+    return cruiseZoom;
+  }
+  return cruiseZoom;
+}
+
+function buildRunwayFeatures(
+  origin: Airport,
+  destination: Airport,
+  phase: FlightPhase,
+) {
+  const features: Array<{
+    type: 'Feature';
+    properties: { role: string };
+    geometry: { type: 'LineString'; coordinates: [number, number][] };
+  }> = [];
+
+  if (DEPARTURE_PHASES.has(phase)) {
+    const depBearing = initialBearingDeg(origin, destination);
+    const depRunway = getActiveRunwayHeading(origin, depBearing);
+    const [p1, p2] = getRunwayVectorEndpoints(origin, depRunway.headingDeg, 4.5);
+    features.push({
+      type: 'Feature',
+      properties: { role: 'departure' },
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [p1.lon, p1.lat],
+          [p2.lon, p2.lat],
+        ],
+      },
+    });
+  }
+
+  if (ARRIVAL_PHASES.has(phase) || phase === 'ARRIVED') {
+    const arrBearing = (initialBearingDeg(destination, origin) + 180) % 360;
+    const arrRunway = getActiveRunwayHeading(destination, arrBearing);
+    const [p1, p2] = getRunwayVectorEndpoints(destination, arrRunway.headingDeg, 4.5);
+    features.push({
+      type: 'Feature',
+      properties: { role: 'arrival' },
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [p1.lon, p1.lat],
+          [p2.lon, p2.lat],
+        ],
+      },
+    });
+  }
+
+  return {
+    type: 'FeatureCollection' as const,
+    features,
+  };
+}
+
+function fitStaticPoints(
+  map: MapLibreMap,
+  points: Array<[number, number]>,
+  compact: boolean,
 ): void {
-  const originLonLat: [number, number] = [airport.lon, airport.lat];
-  if (rotation && !isVisibleOnGlobe(originLonLat, rotation)) return;
-
-  const vectorBearing = isArrival ? airport.runway.reciprocalDeg : airport.runway.headingDeg;
-  const endLonLat = offsetGeoPoint(airport.lat, airport.lon, vectorBearing, 2.4);
-
-  const p0 = projection(originLonLat);
-  const p1 = projection(endLonLat);
-  if (!p0 || !p1) return;
-
-  const dx = p1[0] - p0[0];
-  const dy = p1[1] - p0[1];
-  const screenLen = Math.hypot(dx, dy);
-  if (screenLen < 1) return;
-
-  // Normalize visual length so the runway cue stays crisp across both short & world scales
-  const targetLen = clamp(screenLen, compact ? 18 : 26, compact ? 30 : 44);
-  const ux = dx / screenLen;
-  const uy = dy / screenLen;
-  const ex = p0[0] + ux * targetLen;
-  const ey = p0[1] + uy * targetLen;
-
-  ctx.save();
-  ctx.strokeStyle = PALETTE.runway;
-  ctx.lineWidth = 1.25;
-  if (isArrival) {
-    ctx.setLineDash([3, 3]);
+  if (points.length === 0) {
+    map.jumpTo({ center: [20, 20], zoom: compact ? 1.0 : 1.5, pitch: 0, bearing: 0 });
+    return;
   }
-  ctx.beginPath();
-  ctx.moveTo(p0[0], p0[1]);
-  ctx.lineTo(ex, ey);
-  ctx.stroke();
 
-  // Small perpendicular threshold tick
-  ctx.setLineDash([]);
-  const tx = -uy * 3.5;
-  const ty = ux * 3.5;
-  ctx.beginPath();
-  ctx.moveTo(ex - tx, ey - ty);
-  ctx.lineTo(ex + tx, ey + ty);
-  ctx.stroke();
-
-  if (!compact) {
-    ctx.font = '500 8.5px ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace';
-    ctx.fillStyle = PALETTE.amber;
-    ctx.textAlign = ux >= 0 ? 'left' : 'right';
-    ctx.textBaseline = 'middle';
-    const rwyLabel = `RWY ${airport.runway.designator}`;
-    ctx.fillText(rwyLabel, ex + ux * 5, ey + uy * 5);
+  if (points.length === 1) {
+    map.jumpTo({ center: points[0], zoom: 4.5, pitch: 0, bearing: 0 });
+    return;
   }
-  ctx.restore();
+
+  // Detect wide antimeridian spans and avoid stretching across the entire map.
+  let minLon = Infinity;
+  let maxLon = -Infinity;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  for (const [lon, lat] of points) {
+    if (lon < minLon) minLon = lon;
+    if (lon > maxLon) maxLon = lon;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+  }
+
+  if (maxLon - minLon > 180) {
+    // Compute circular mean center for trans-oceanic / global sets.
+    let x = 0;
+    let y = 0;
+    let z = 0;
+    for (const [lonDeg, latDeg] of points) {
+      const lat = (latDeg * Math.PI) / 180;
+      const lon = (lonDeg * Math.PI) / 180;
+      x += Math.cos(lat) * Math.cos(lon);
+      y += Math.cos(lat) * Math.sin(lon);
+      z += Math.sin(lat);
+    }
+    const centerLon = (Math.atan2(y, x) * 180) / Math.PI;
+    const centerLat = (Math.atan2(z, Math.hypot(x, y)) * 180) / Math.PI;
+    map.jumpTo({
+      center: [centerLon, centerLat],
+      zoom: compact ? 1.1 : 1.75,
+      pitch: 0,
+      bearing: 0,
+    });
+    return;
+  }
+
+  const bounds = new LngLatBounds([minLon, minLat], [maxLon, maxLat]);
+  const pad = compact ? 24 : 56;
+  map.fitBounds(bounds, {
+    padding: pad,
+    maxZoom: compact ? 4.8 : 6.2,
+    duration: 0,
+    pitch: 0,
+    bearing: 0,
+  });
+}
+
+function setGeoJsonData(map: MapLibreMap, sourceId: string, data: unknown): void {
+  const source = map.getSource(sourceId) as GeoJSONSource | undefined;
+  if (source && typeof source.setData === 'function') {
+    source.setData(data as Parameters<GeoJSONSource['setData']>[0]);
+  }
 }
 
 export function FlightMap({
   origin,
   destination,
+  aircraft,
+  flightNumber,
+  airports = [],
   telemetry = null,
   mode,
   onModeChange,
+  mapStyle,
+  onMapStyleChange,
   compact = false,
   historyRoutes,
   interactive = true,
   className = '',
 }: FlightMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const sizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+  const mapHostRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const styleReadyRef = useRef(false);
+  const styleEffectMountedRef = useRef(false);
+  const currentStyleIdRef = useRef<MapStyleId | null>(null);
+  const offlineFallbackActiveRef = useRef(false);
 
-  // Globe interactive camera state kept in refs to avoid React re-renders during drag
-  const manualRef = useRef<boolean>(false);
-  const rotationRef = useRef<[number, number, number]>([-20, -20, 0]);
-  const zoomRef = useRef<number>(1);
-  const dragRef = useRef<{
-    active: boolean;
-    pointerId: number;
-    startX: number;
-    startY: number;
-    startRot: [number, number, number];
-  }>({
-    active: false,
-    pointerId: -1,
-    startX: 0,
-    startY: 0,
-    startRot: [0, 0, 0],
+  const aircraftMarkerRef = useRef<Marker | null>(null);
+  const aircraftHandleRef = useRef<AircraftMarkerHandle | null>(null);
+  const aircraftIdRef = useRef<string | null>(null);
+  const endpointMarkersRef = useRef<Map<string, Marker>>(new Map());
+  const hubMarkersRef = useRef<Map<string, Marker>>(new Map());
+
+  const lastUpdateMsRef = useRef(0);
+  const pendingTimerRef = useRef<number | null>(null);
+  const hasFittedStaticRef = useRef(false);
+  const followRef = useRef(true);
+  const initialCameraAppliedRef = useRef(false);
+
+  const [internalStyle, setInternalStyle] = useState<MapStyleId>('dark');
+  const activeStyle: MapStyleId = mapStyle ?? internalStyle;
+
+  const [isFollowing, setIsFollowing] = useState(true);
+  const [transponderOpen, setTransponderOpen] = useState(false);
+  const [isOffline, setIsOffline] = useState(
+    () => typeof navigator !== 'undefined' && navigator.onLine === false,
+  );
+
+  // Fresh prop snapshot ref so MapLibre callbacks never capture stale closures.
+  const propsRef = useRef({
+    origin,
+    destination,
+    aircraft,
+    flightNumber,
+    airports,
+    telemetry,
+    mode,
+    compact,
+    historyRoutes,
+    interactive,
+    activeStyle,
+    isOffline,
   });
+  propsRef.current = {
+    origin,
+    destination,
+    aircraft,
+    flightNumber,
+    airports,
+    telemetry,
+    mode,
+    compact,
+    historyRoutes,
+    interactive,
+    activeStyle,
+    isOffline,
+  };
 
-  // Throttled 30 FPS RAF scheduler refs
-  const rafIdRef = useRef<number | null>(null);
-  const lastDrawTimeRef = useRef<number>(0);
-  const recenterAnimRef = useRef<{
-    active: boolean;
-    startRot: [number, number, number];
-    targetRot: [number, number, number];
-    startZoom: number;
-    targetZoom: number;
-    startTime: number;
-    durationMs: number;
-  } | null>(null);
+  function syncHubVisibility(map: MapLibreMap): void {
+    const showHubs = !propsRef.current.compact && map.getZoom() < HUB_VISIBLE_MAX_ZOOM;
+    const visibility = showHubs ? 'visible' : 'hidden';
+    for (const marker of hubMarkersRef.current.values()) {
+      marker.getElement().style.visibility = visibility;
+    }
+  }
 
-  const [isManual, setIsManual] = useState(false);
-  const [isDragging, setIsDragging] = useState(false);
+  function clearMarkerMap(mapStore: Map<string, Marker>): void {
+    for (const marker of mapStore.values()) {
+      marker.remove();
+    }
+    mapStore.clear();
+  }
 
-  // Latest props ref so RAF draw callback stays fresh with zero re-subscription churn
-  const propsRef = useRef({ origin, destination, telemetry, mode, compact, historyRoutes });
-  propsRef.current = { origin, destination, telemetry, mode, compact, historyRoutes };
+  function removeAircraftMarker(): void {
+    if (aircraftMarkerRef.current) {
+      aircraftMarkerRef.current.remove();
+      aircraftMarkerRef.current = null;
+    }
+    aircraftHandleRef.current = null;
+    aircraftIdRef.current = null;
+  }
 
-  function computeAutoTarget(): { rotation: [number, number, number]; zoom: number } {
+  function applySceneData(map: MapLibreMap, forceCamera = false): void {
+    if (!styleReadyRef.current || document.hidden) return;
     const p = propsRef.current;
-    if (p.telemetry) {
-      return {
-        rotation: [-p.telemetry.position.lon, -p.telemetry.position.lat, 0],
-        zoom: computeRecommendedGlobeZoom(p.origin, p.destination, p.historyRoutes, p.compact),
-      };
-    }
-    if (p.origin && p.destination) {
-      const mid = geoInterpolate(
-        [p.origin.lon, p.origin.lat],
-        [p.destination.lon, p.destination.lat]
-      )(0.5);
-      return {
-        rotation: [-mid[0], -mid[1], 0],
-        zoom: computeRecommendedGlobeZoom(p.origin, p.destination, p.historyRoutes, p.compact),
-      };
-    }
-    if (p.historyRoutes && p.historyRoutes.length > 0) {
-      const unique: Airport[] = [];
-      const seen = new Set<string>();
-      for (const r of p.historyRoutes) {
-        if (!seen.has(r.origin.iata)) {
-          seen.add(r.origin.iata);
-          unique.push(r.origin);
-        }
-        if (!seen.has(r.destination.iata)) {
-          seen.add(r.destination.iata);
-          unique.push(r.destination);
-        }
-      }
-      const center = computeMeanCenter(unique);
-      return { rotation: [-center[0], -center[1], 0], zoom: 1 };
-    }
-    return { rotation: [-20, -20, 0], zoom: 1 };
-  }
 
-  function computeRecommendedGlobeZoom(
-    orig?: Airport,
-    dest?: Airport,
-    history?: FlightMapProps['historyRoutes'],
-    isCompact?: boolean
-  ): number {
-    if (history && history.length > 0 && !(orig && dest)) return 1;
-    if (!orig || !dest) return 1;
-    const distRad = geoDistance([orig.lon, orig.lat], [dest.lon, dest.lat]);
-    const distKm = distRad * EARTH_RADIUS_KM;
-    if (distKm < 900) return isCompact ? 1.55 : 1.7;
-    if (distKm < 2200) return isCompact ? 1.3 : 1.4;
-    if (distKm < 4500) return 1.15;
-    return 1;
-  }
+    ensureCustomSourcesAndLayers(map, p.compact);
 
-  function drawFrame(): void {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const { width, height } = sizeRef.current;
-    if (width <= 0 || height <= 0) return;
+    const hasActiveRoute = Boolean(p.origin && p.destination);
+    const hasHistory = Boolean(p.historyRoutes && p.historyRoutes.length > 0 && !hasActiveRoute);
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const targetW = Math.round(width * dpr);
-    const targetH = Math.round(height * dpr);
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW;
-      canvas.height = targetH;
-    }
+    // 1. Update History Routes mode (FlightLog)
+    if (hasHistory && p.historyRoutes) {
+      const historyGeo = buildHistoryRoutesGeoJson(p.historyRoutes);
+      setGeoJsonData(map, SRC_HISTORY_ROUTES, {
+        type: 'FeatureCollection',
+        features: historyGeo.features,
+      });
+      setGeoJsonData(map, SRC_HISTORY_AIRPORTS, historyGeo.airports);
+      setGeoJsonData(map, SRC_COMPLETED, EMPTY_FEATURE_COLLECTION);
+      setGeoJsonData(map, SRC_REMAINING, EMPTY_FEATURE_COLLECTION);
+      setGeoJsonData(map, SRC_RUNWAYS, EMPTY_FEATURE_COLLECTION);
 
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+      clearMarkerMap(endpointMarkersRef.current);
+      removeAircraftMarker();
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, height);
-
-    const p = propsRef.current;
-    const isGlobe = p.mode === 'globe';
-    const pad = p.compact ? 14 : 26;
-
-    // 1. Background obsidian ocean
-    ctx.fillStyle = PALETTE.ocean;
-    ctx.fillRect(0, 0, width, height);
-
-    let projection: GeoProjection;
-    let globeRotation: [number, number, number] | null = null;
-
-    if (isGlobe) {
-      const baseRadius = Math.min(width, height) * (p.compact ? 0.44 : 0.42);
-      const scale = baseRadius * clamp(zoomRef.current, 0.85, 4.5);
-      const rot = rotationRef.current;
-      globeRotation = rot;
-
-      projection = geoOrthographic()
-        .scale(scale)
-        .translate([width / 2, height / 2])
-        .rotate(rot)
-        .clipAngle(90)
-        .precision(0.5);
-    } else {
-      const natProj = geoNaturalEarth1().precision(0.5);
-      const fitPadding: [[number, number], [number, number]] = [
-        [pad, pad],
-        [Math.max(pad + 1, width - pad), Math.max(pad + 1, height - pad)],
-      ];
-
-      const hasHistoryOnly = Boolean(p.historyRoutes && p.historyRoutes.length > 0 && !(p.origin && p.destination));
-      if (hasHistoryOnly || (!p.origin && !p.destination)) {
-        natProj.fitExtent(fitPadding, SPHERE_GEO);
-      } else if (p.origin && p.destination) {
-        const oPt: [number, number] = [p.origin.lon, p.origin.lat];
-        const dPt: [number, number] = [p.destination.lon, p.destination.lat];
-        const distRad = geoDistance(oPt, dPt);
-        const marginDeg = clamp(distRad * RAD2DEG * 0.42, 8, 28);
-        const points: Array<[number, number]> = [oPt, dPt];
-
-        // Sample arc + directional margins so short routes still display crisp coastline context
-        const interp = geoInterpolate(oPt, dPt);
-        for (let i = 1; i < 12; i++) {
-          const mp = interp(i / 12);
-          points.push([mp[0], mp[1]]);
-        }
-        for (const base of [oPt, dPt]) {
-          points.push([normLon(base[0] - marginDeg), clamp(base[1] - marginDeg * 0.65, -82, 82)]);
-          points.push([normLon(base[0] + marginDeg), clamp(base[1] + marginDeg * 0.65, -82, 82)]);
-          points.push([normLon(base[0] - marginDeg), clamp(base[1] + marginDeg * 0.65, -82, 82)]);
-          points.push([normLon(base[0] + marginDeg), clamp(base[1] - marginDeg * 0.65, -82, 82)]);
-        }
-
-        const fitObj: GeoPermissibleObjects = {
-          type: 'MultiPoint',
-          coordinates: points,
-        } as GeoPermissibleObjects;
-        natProj.fitExtent(fitPadding, fitObj);
-      } else {
-        natProj.fitExtent(fitPadding, SPHERE_GEO);
-      }
-
-      projection = natProj;
-    }
-
-    const path = geoPath(projection, ctx);
-
-    // 2. Sphere fill (subtle matte instrument disc on globe) + clipped map layers
-    ctx.save();
-    if (isGlobe) {
-      const center = [width / 2, height / 2];
-      const radius = projection.scale();
-      ctx.beginPath();
-      path(SPHERE_GEO);
-      const discGrad = ctx.createRadialGradient(
-        center[0] - radius * 0.25,
-        center[1] - radius * 0.25,
-        radius * 0.05,
-        center[0],
-        center[1],
-        radius
-      );
-      discGrad.addColorStop(0, PALETTE.oceanHorizon);
-      discGrad.addColorStop(0.7, PALETTE.ocean);
-      discGrad.addColorStop(1, PALETTE.oceanDeep);
-      ctx.fillStyle = discGrad;
-      ctx.fill();
-      ctx.clip();
-    } else {
-      ctx.beginPath();
-      path(SPHERE_GEO);
-      ctx.fillStyle = PALETTE.ocean;
-      ctx.fill();
-      ctx.clip();
-    }
-
-    // 3. Subtle graticule grid
-    ctx.beginPath();
-    path(GRATICULE_GEO);
-    ctx.strokeStyle = PALETTE.graticule;
-    ctx.lineWidth = 0.75;
-    ctx.stroke();
-
-    // 4. Matte landmass fill (single pass — zero seams)
-    ctx.beginPath();
-    path(LAND_GEO);
-    ctx.fillStyle = PALETTE.land;
-    ctx.fill();
-
-    // 5. Internal country borders
-    ctx.beginPath();
-    path(BORDERS_GEO);
-    ctx.strokeStyle = PALETTE.border;
-    ctx.lineWidth = 0.7;
-    ctx.stroke();
-
-    // 6. Crisp coastline outline
-    ctx.beginPath();
-    path(LAND_GEO);
-    ctx.strokeStyle = PALETTE.coast;
-    ctx.lineWidth = 0.9;
-    ctx.stroke();
-
-    // 7. History routes (FlightLog mode)
-    const placedBoxes: LabelBox[] = [];
-    if (p.historyRoutes && p.historyRoutes.length > 0) {
-      let maxCount = 1;
-      for (const r of p.historyRoutes) {
-        if ((r.count ?? 1) > maxCount) maxCount = r.count ?? 1;
-      }
-
-      const uniqueAirports = new Map<string, Airport>();
-      for (const r of p.historyRoutes) {
-        uniqueAirports.set(r.origin.iata, r.origin);
-        uniqueAirports.set(r.destination.iata, r.destination);
-
-        const arc = sampleGreatCircle(
-          [r.origin.lon, r.origin.lat],
-          [r.destination.lon, r.destination.lat],
-          0,
-          1,
-          18
-        );
-        if (!arc) continue;
-
-        const weight = clamp((r.count ?? 1) / maxCount, 0, 1);
-        ctx.save();
-        ctx.beginPath();
-        path(arc);
-        ctx.strokeStyle = `rgba(245, 197, 66, ${(0.28 + weight * 0.48).toFixed(2)})`;
-        ctx.lineWidth = 1 + weight * 1.1;
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Draw visited airport dots
-      for (const ap of uniqueAirports.values()) {
-        const lonLat: [number, number] = [ap.lon, ap.lat];
-        if (globeRotation && !isVisibleOnGlobe(lonLat, globeRotation)) continue;
-        const pt = projection(lonLat);
-        if (!pt) continue;
-
-        ctx.beginPath();
-        ctx.arc(pt[0], pt[1], p.compact ? 2.2 : 3, 0, Math.PI * 2);
-        ctx.fillStyle = PALETTE.amber;
-        ctx.fill();
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = PALETTE.ocean;
-        ctx.stroke();
-      }
-
-      // Draw non-overlapping IATA labels when not compact
-      if (!p.compact && !(p.origin && p.destination)) {
-        for (const ap of uniqueAirports.values()) {
-          const lonLat: [number, number] = [ap.lon, ap.lat];
-          if (globeRotation && !isVisibleOnGlobe(lonLat, globeRotation)) continue;
-          const pt = projection(lonLat);
-          if (!pt) continue;
-          if (pt[0] < 16 || pt[0] > width - 16 || pt[1] < 16 || pt[1] > height - 16) continue;
-          drawAirportBadge(ctx, pt[0], pt[1], ap.iata, 'history', 'top', p.compact, placedBoxes);
-        }
-      }
-    }
-
-    // 8. Active route geodesic arcs
-    if (p.origin && p.destination) {
-      const oLonLat: [number, number] = [p.origin.lon, p.origin.lat];
-      const dLonLat: [number, number] = [p.destination.lon, p.destination.lat];
-      const progress = p.telemetry ? clamp(p.telemetry.progress, 0, 1) : 0;
-
-      // Remaining route arc (dashed muted slate)
-      const remArc = sampleGreatCircle(oLonLat, dLonLat, p.telemetry ? progress : 0, 1, 20);
-      if (remArc) {
-        ctx.save();
-        ctx.beginPath();
-        path(remArc);
-        ctx.strokeStyle = p.telemetry ? PALETTE.muted : 'rgba(245, 197, 66, 0.55)';
-        ctx.lineWidth = p.compact ? 1.25 : 1.5;
-        ctx.setLineDash([4, 4]);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Completed route arc (solid amber)
-      if (p.telemetry && progress > 0.002) {
-        const doneArc = sampleGreatCircle(oLonLat, dLonLat, 0, progress, 16);
-        if (doneArc) {
-          ctx.save();
-          ctx.beginPath();
-          path(doneArc);
-          ctx.strokeStyle = PALETTE.amber;
-          ctx.lineWidth = p.compact ? 1.75 : 2.25;
-          ctx.stroke();
-          ctx.restore();
-        }
-      }
-
-      // Runway alignment vectors during departure/arrival phases
-      if (p.telemetry && DEPARTURE_PHASES.has(p.telemetry.phase)) {
-        drawRunwayVector(ctx, projection, p.origin, false, globeRotation, p.compact);
-      }
-      if (p.telemetry && ARRIVAL_PHASES.has(p.telemetry.phase)) {
-        drawRunwayVector(ctx, projection, p.destination, true, globeRotation, p.compact);
-      }
-    }
-
-    ctx.restore(); // End sphere clip
-
-    // 9. Crisp hairline sphere rim for globe mode / subtle frame for flat mode
-    if (isGlobe) {
-      ctx.beginPath();
-      path(SPHERE_GEO);
-      ctx.strokeStyle = PALETTE.rim;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    }
-
-    // 10. Airport endpoint markers + badges (drawn above clip so labels stay crisp)
-    if (p.origin && p.destination) {
-      const oLonLat: [number, number] = [p.origin.lon, p.origin.lat];
-      const dLonLat: [number, number] = [p.destination.lon, p.destination.lat];
-      const oVis = !globeRotation || isVisibleOnGlobe(oLonLat, globeRotation);
-      const dVis = !globeRotation || isVisibleOnGlobe(dLonLat, globeRotation);
-      const oPt = oVis ? projection(oLonLat) : null;
-      const dPt = dVis ? projection(dLonLat) : null;
-
-      let oSide: 'top' | 'bottom' | 'left' | 'right' = 'top';
-      let dSide: 'top' | 'bottom' | 'left' | 'right' = 'top';
-      if (oPt && dPt) {
-        const dx = dPt[0] - oPt[0];
-        const dy = dPt[1] - oPt[1];
-        if (Math.hypot(dx, dy) < 68) {
-          if (dx >= 0) {
-            oSide = 'left';
-            dSide = 'right';
-          } else {
-            oSide = 'right';
-            dSide = 'left';
+      // Build muted visited airport mini badges (non-compact, capped to avoid clutter)
+      const desiredHubs = new Set<string>();
+      if (!p.compact) {
+        const capped = historyGeo.airports.features.slice(0, 24);
+        for (const f of capped) {
+          const code = f.properties.iata;
+          desiredHubs.add(code);
+          if (!hubMarkersRef.current.has(code)) {
+            const el = createHubMarkerEl(code, true);
+            const marker = new Marker({
+              element: el,
+              anchor: 'bottom',
+              offset: [0, -5],
+              opacityWhenCovered: '0',
+            })
+              .setLngLat(f.geometry.coordinates)
+              .addTo(map);
+            hubMarkersRef.current.set(code, marker);
           }
-        } else if (Math.abs(dy) > Math.abs(dx)) {
-          oSide = dy > 0 ? 'top' : 'bottom';
-          dSide = dy > 0 ? 'bottom' : 'top';
         }
       }
-
-      if (oPt) {
-        ctx.beginPath();
-        ctx.arc(oPt[0], oPt[1], p.compact ? 3 : 3.5, 0, Math.PI * 2);
-        ctx.fillStyle = PALETTE.ocean;
-        ctx.fill();
-        ctx.lineWidth = 1.5;
-        ctx.strokeStyle = PALETTE.white;
-        ctx.stroke();
-        drawAirportBadge(ctx, oPt[0], oPt[1], p.origin.iata, 'origin', oSide, p.compact, placedBoxes);
-      }
-
-      if (dPt) {
-        ctx.beginPath();
-        ctx.arc(dPt[0], dPt[1], p.compact ? 3.2 : 4, 0, Math.PI * 2);
-        ctx.fillStyle = PALETTE.amber;
-        ctx.fill();
-        ctx.lineWidth = 1.2;
-        ctx.strokeStyle = PALETTE.ocean;
-        ctx.stroke();
-        drawAirportBadge(
-          ctx,
-          dPt[0],
-          dPt[1],
-          p.destination.iata,
-          'destination',
-          dSide,
-          p.compact,
-          placedBoxes
-        );
-      }
-    }
-
-    // 11. Directional aircraft icon aligned to local projected heading
-    if (p.telemetry) {
-      const pos: GeoPoint = p.telemetry.position;
-      const curLonLat: [number, number] = [pos.lon, pos.lat];
-      if (!globeRotation || isVisibleOnGlobe(curLonLat, globeRotation)) {
-        const pt = projection(curLonLat);
-        if (pt) {
-          const aheadLonLat = offsetGeoPoint(pos.lat, pos.lon, p.telemetry.headingDeg, 0.7);
-          const aheadPt = projection(aheadLonLat);
-          let angleRad = (p.telemetry.headingDeg - 90) * DEG2RAD;
-          if (aheadPt) {
-            const dx = aheadPt[0] - pt[0];
-            const dy = aheadPt[1] - pt[1];
-            if (Math.hypot(dx, dy) > 0.01) {
-              angleRad = Math.atan2(dy, dx);
-            }
-          }
-          drawAircraftGlyph(ctx, pt[0], pt[1], angleRad, p.compact ? 0.92 : 1.15);
+      for (const [key, marker] of hubMarkersRef.current.entries()) {
+        if (!desiredHubs.has(key)) {
+          marker.remove();
+          hubMarkersRef.current.delete(key);
         }
       }
-    }
-  }
+      syncHubVisibility(map);
 
-  function cancelScheduledDraw(): void {
-    if (rafIdRef.current !== null) {
-      cancelAnimationFrame(rafIdRef.current);
-      rafIdRef.current = null;
-    }
-  }
-
-  function scheduleDraw(): void {
-    if (document.hidden) return;
-    if (rafIdRef.current !== null) return;
-
-    const tick = (now: number) => {
-      rafIdRef.current = null;
-      if (document.hidden) return;
-
-      const anim = recenterAnimRef.current;
-      const elapsedSinceLast = now - lastDrawTimeRef.current;
-      if (elapsedSinceLast < FRAME_INTERVAL_MS && lastDrawTimeRef.current > 0) {
-        rafIdRef.current = requestAnimationFrame(tick);
-        return;
+      if (!hasFittedStaticRef.current || forceCamera) {
+        const pts = historyGeo.airports.features.map((f) => f.geometry.coordinates);
+        fitStaticPoints(map, pts, p.compact);
+        hasFittedStaticRef.current = true;
       }
-
-      if (anim && anim.active) {
-        const t = clamp((now - anim.startTime) / anim.durationMs, 0, 1);
-        const eased = 1 - Math.pow(1 - t, 3);
-        rotationRef.current = [
-          normLon(anim.startRot[0] + shortestAngleDelta(anim.startRot[0], anim.targetRot[0]) * eased),
-          anim.startRot[1] + (anim.targetRot[1] - anim.startRot[1]) * eased,
-          0,
-        ];
-        zoomRef.current = anim.startZoom + (anim.targetZoom - anim.startZoom) * eased;
-        if (t >= 1) {
-          recenterAnimRef.current = null;
-          rotationRef.current = anim.targetRot;
-          zoomRef.current = anim.targetZoom;
-        }
-      }
-
-      lastDrawTimeRef.current = now;
-      drawFrame();
-
-      if (recenterAnimRef.current?.active) {
-        rafIdRef.current = requestAnimationFrame(tick);
-      }
-    };
-
-    rafIdRef.current = requestAnimationFrame(tick);
-  }
-
-  // Resize observer + visibilitychange cleanup
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-
-    const updateSize = () => {
-      const rect = el.getBoundingClientRect();
-      sizeRef.current = { width: Math.floor(rect.width), height: Math.floor(rect.height) };
-      if (!document.hidden) {
-        drawFrame();
-        lastDrawTimeRef.current = performance.now();
-      }
-    };
-
-    updateSize();
-
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(updateSize);
-      ro.observe(el);
-    } else {
-      window.addEventListener('resize', updateSize);
-    }
-
-    const onVisibility = () => {
-      if (document.hidden) {
-        cancelScheduledDraw();
-      } else {
-        drawFrame();
-        lastDrawTimeRef.current = performance.now();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-
-    return () => {
-      cancelScheduledDraw();
-      if (ro) ro.disconnect();
-      else window.removeEventListener('resize', updateSize);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, []);
-
-  // Re-center / redraw when props change
-  useEffect(() => {
-    if (mode === 'globe' && !manualRef.current && !recenterAnimRef.current?.active) {
-      const target = computeAutoTarget();
-      rotationRef.current = target.rotation;
-      zoomRef.current = target.zoom;
-    }
-    scheduleDraw();
-  }, [origin, destination, telemetry, mode, compact, historyRoutes]);
-
-  // Reset manual flag when leaving globe mode
-  useEffect(() => {
-    if (mode !== 'globe') {
-      dragRef.current.active = false;
-      recenterAnimRef.current = null;
-      setIsDragging(false);
-    }
-  }, [mode]);
-
-  const handleRecenter = () => {
-    manualRef.current = false;
-    setIsManual(false);
-    const target = computeAutoTarget();
-    const reduceMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-
-    if (reduceMotion || document.hidden) {
-      recenterAnimRef.current = null;
-      rotationRef.current = target.rotation;
-      zoomRef.current = target.zoom;
-      scheduleDraw();
       return;
     }
 
-    recenterAnimRef.current = {
-      active: true,
-      startRot: [...rotationRef.current] as [number, number, number],
-      targetRot: target.rotation,
-      startZoom: zoomRef.current,
-      targetZoom: target.zoom,
-      startTime: performance.now(),
-      durationMs: 360,
-    };
-    scheduleDraw();
-  };
+    // 2. Active route mode (or empty globe)
+    setGeoJsonData(map, SRC_HISTORY_ROUTES, EMPTY_FEATURE_COLLECTION);
+    setGeoJsonData(map, SRC_HISTORY_AIRPORTS, EMPTY_FEATURE_COLLECTION);
 
-  const handlePointerDown = (e: PointerEvent) => {
-    if (!interactive || mode !== 'globe' || e.button !== 0) return;
-    recenterAnimRef.current = null;
-    dragRef.current = {
-      active: true,
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      startRot: [...rotationRef.current] as [number, number, number],
-    };
-    setIsDragging(true);
-    try {
-      (e.currentTarget as HTMLCanvasElement).setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore capture errors on synthetic events
-    }
-  };
-
-  const handlePointerMove = (e: PointerEvent) => {
-    const drag = dragRef.current;
-    if (!drag.active || drag.pointerId !== e.pointerId) return;
-
-    const dx = e.clientX - drag.startX;
-    const dy = e.clientY - drag.startY;
-    if (!manualRef.current && Math.hypot(dx, dy) > 2) {
-      manualRef.current = true;
-      setIsManual(true);
-    }
-
-    const sensitivity = 0.28 / clamp(zoomRef.current, 0.85, 4.5);
-    const nextLon = normLon(drag.startRot[0] + dx * sensitivity);
-    const nextLat = clamp(drag.startRot[1] - dy * sensitivity, -85, 85);
-    rotationRef.current = [nextLon, nextLat, 0];
-    scheduleDraw();
-  };
-
-  const endDrag = (e: PointerEvent) => {
-    const drag = dragRef.current;
-    if (!drag.active || drag.pointerId !== e.pointerId) return;
-    drag.active = false;
-    setIsDragging(false);
-    try {
-      (e.currentTarget as HTMLCanvasElement).releasePointerCapture(e.pointerId);
-    } catch {
-      // Ignore
-    }
-  };
-
-  const handleWheel = (e: WheelEvent) => {
-    if (!interactive || mode !== 'globe') return;
-    e.preventDefault();
-    const factor = e.deltaY > 0 ? 0.92 : 1.09;
-    const nextZoom = clamp(zoomRef.current * factor, 0.85, 4.5);
-    if (Math.abs(nextZoom - zoomRef.current) > 0.001) {
-      zoomRef.current = nextZoom;
-      if (!manualRef.current) {
-        manualRef.current = true;
-        setIsManual(true);
+    if (!p.origin || !p.destination) {
+      setGeoJsonData(map, SRC_COMPLETED, EMPTY_FEATURE_COLLECTION);
+      setGeoJsonData(map, SRC_REMAINING, EMPTY_FEATURE_COLLECTION);
+      setGeoJsonData(map, SRC_RUNWAYS, EMPTY_FEATURE_COLLECTION);
+      clearMarkerMap(endpointMarkersRef.current);
+      clearMarkerMap(hubMarkersRef.current);
+      removeAircraftMarker();
+      if (!hasFittedStaticRef.current) {
+        map.jumpTo({ center: [20, 20], zoom: p.compact ? 1.0 : 1.5, pitch: 0, bearing: 0 });
+        hasFittedStaticRef.current = true;
       }
-      scheduleDraw();
+      return;
+    }
+
+    const progress = p.telemetry
+      ? p.telemetry.distanceTotalKm > 0
+        ? clamp(p.telemetry.distanceCoveredKm / p.telemetry.distanceTotalKm, 0, 1)
+        : clamp(p.telemetry.progress, 0, 1)
+      : 0;
+    const routeGeo = buildFlightRouteGeoJson(p.origin, p.destination, progress, p.airports);
+
+    setGeoJsonData(map, SRC_COMPLETED, routeGeo.completed);
+    setGeoJsonData(map, SRC_REMAINING, routeGeo.remaining);
+    if (p.telemetry) {
+      setGeoJsonData(map, SRC_RUNWAYS, buildRunwayFeatures(p.origin, p.destination, p.telemetry.phase));
+    } else {
+      setGeoJsonData(map, SRC_RUNWAYS, EMPTY_FEATURE_COLLECTION);
+    }
+
+    // Active origin & destination IATA badges
+    const desiredEndpoints = new Map<string, Airport>([
+      [`origin:${p.origin.iata}`, p.origin],
+      [`dest:${p.destination.iata}`, p.destination],
+    ]);
+    for (const [key, marker] of endpointMarkersRef.current.entries()) {
+      if (!desiredEndpoints.has(key)) {
+        marker.remove();
+        endpointMarkersRef.current.delete(key);
+      }
+    }
+    for (const [key, ap] of desiredEndpoints.entries()) {
+      if (!endpointMarkersRef.current.has(key)) {
+        const el = createActiveAirportMarkerEl(ap.iata, p.compact);
+        const marker = new Marker({
+          element: el,
+          anchor: 'center',
+          opacityWhenCovered: '0',
+        })
+          .setLngLat([ap.lon, ap.lat])
+          .addTo(map);
+        endpointMarkersRef.current.set(key, marker);
+      }
+    }
+
+    // Subtle muted hub IATA markers when zoomed out (supplied by buildFlightRouteGeoJson)
+    const desiredHubs = new Set<string>();
+    if (!p.compact) {
+      for (const f of routeGeo.airports.features) {
+        if (f.properties.role !== 'hub') continue;
+        const code = f.properties.iata;
+        desiredHubs.add(code);
+        if (!hubMarkersRef.current.has(code)) {
+          const el = createHubMarkerEl(code, false);
+          const marker = new Marker({
+            element: el,
+            anchor: 'center',
+            opacityWhenCovered: '0',
+          })
+            .setLngLat(f.geometry.coordinates)
+            .addTo(map);
+          hubMarkersRef.current.set(code, marker);
+        }
+      }
+    }
+    for (const [key, marker] of hubMarkersRef.current.entries()) {
+      if (!desiredHubs.has(key)) {
+        marker.remove();
+        hubMarkersRef.current.delete(key);
+      }
+    }
+    syncHubVisibility(map);
+
+    // 3. Aircraft marker & live transponder updates
+    if (p.telemetry) {
+      const nextAcId = p.aircraft?.id ?? '__default__';
+      if (!aircraftMarkerRef.current || aircraftIdRef.current !== nextAcId) {
+        removeAircraftMarker();
+        const handle = p.aircraft
+          ? createAircraftMarkerDom(p.aircraft)
+          : createFallbackAircraftMarkerHandle();
+        handle.element.setAttribute('aria-label', `${p.aircraft?.name ?? 'Aircraft'} transponder`);
+        handle.element.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (propsRef.current.compact) return;
+          setTransponderOpen((prev) => !prev);
+        });
+        const marker = new Marker({
+          element: handle.element,
+          anchor: 'center',
+          rotationAlignment: 'map',
+          pitchAlignment: 'map',
+          opacityWhenCovered: '0',
+          subpixelPositioning: true,
+        })
+          .setLngLat([p.telemetry.position.lon, p.telemetry.position.lat])
+          .setRotation(p.telemetry.headingDeg)
+          .addTo(map);
+
+        aircraftHandleRef.current = handle;
+        aircraftMarkerRef.current = marker;
+        aircraftIdRef.current = nextAcId;
+      } else {
+        aircraftMarkerRef.current.setLngLat([p.telemetry.position.lon, p.telemetry.position.lat]);
+        aircraftMarkerRef.current.setRotation(p.telemetry.headingDeg);
+      }
+
+      aircraftHandleRef.current?.update({
+        headingDeg: p.telemetry.headingDeg,
+        altitudeFt: p.telemetry.altitudeFt,
+        groundSpeedKts: p.telemetry.groundSpeedKts,
+        phase: p.telemetry.phase,
+      });
+
+      // 4. Camera follow mode
+      if (followRef.current || forceCamera) {
+        const targetZoom = computeDynamicFollowZoom(
+          p.telemetry.phase,
+          p.telemetry.altitudeFt,
+          p.telemetry.distanceTotalKm || haversineDistanceKm(p.origin, p.destination),
+          p.compact,
+        );
+        const targetPitch = p.mode === 'globe' && !p.compact ? 38 : 0;
+        const camOptions = {
+          center: [p.telemetry.position.lon, p.telemetry.position.lat] as [number, number],
+          zoom: targetZoom,
+          pitch: targetPitch,
+          bearing: 0,
+        };
+
+        if (!initialCameraAppliedRef.current) {
+          map.jumpTo(camOptions);
+          initialCameraAppliedRef.current = true;
+        } else {
+          map.easeTo({
+            ...camOptions,
+            duration: forceCamera ? 650 : 420,
+            essential: true,
+          });
+        }
+      }
+    } else {
+      removeAircraftMarker();
+      if (!hasFittedStaticRef.current || forceCamera) {
+        fitStaticPoints(
+          map,
+          [
+            [p.origin.lon, p.origin.lat],
+            [p.destination.lon, p.destination.lat],
+          ],
+          p.compact,
+        );
+        hasFittedStaticRef.current = true;
+      }
+    }
+  }
+
+  function scheduleSceneUpdate(force = false): void {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current || document.hidden) return;
+
+    const now = performance.now();
+    const elapsed = now - lastUpdateMsRef.current;
+
+    if (force || elapsed >= UPDATE_THROTTLE_MS) {
+      if (pendingTimerRef.current !== null) {
+        window.clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+      lastUpdateMsRef.current = now;
+      applySceneData(map, force);
+      return;
+    }
+
+    if (pendingTimerRef.current === null) {
+      pendingTimerRef.current = window.setTimeout(() => {
+        pendingTimerRef.current = null;
+        if (!mapRef.current || !styleReadyRef.current || document.hidden) return;
+        lastUpdateMsRef.current = performance.now();
+        applySceneData(mapRef.current, false);
+      }, UPDATE_THROTTLE_MS - elapsed);
+    }
+  }
+
+  // Initialize MapLibre instance strictly once per mount.
+  useEffect(() => {
+    const host = mapHostRef.current;
+    if (!host) return;
+
+    const initProps = propsRef.current;
+    const initCenter: [number, number] = initProps.telemetry
+      ? [initProps.telemetry.position.lon, initProps.telemetry.position.lat]
+      : initProps.origin
+        ? [initProps.origin.lon, initProps.origin.lat]
+        : [20, 20];
+
+    const startOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    offlineFallbackActiveRef.current = startOffline;
+    currentStyleIdRef.current = initProps.activeStyle;
+
+    const map = new MapLibreMap({
+      container: host,
+      style: resolveStyleInput(initProps.activeStyle, startOffline),
+      center: initCenter,
+      zoom: initProps.telemetry ? (initProps.compact ? 2.5 : 4.2) : initProps.compact ? 1.0 : 1.6,
+      pitch: initProps.mode === 'globe' && initProps.telemetry && !initProps.compact ? 38 : 0,
+      bearing: 0,
+      interactive: initProps.interactive && !initProps.compact,
+      attributionControl: false,
+      pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
+      maxTileCacheSize: 40,
+      fadeDuration: 150,
+    });
+
+    if (!initProps.compact) {
+      map.addControl(new AttributionControl({ compact: true }), 'bottom-right');
+    }
+
+    const handleStyleLoad = () => {
+      styleReadyRef.current = true;
+      const p = propsRef.current;
+      try {
+        map.setProjection({ type: p.mode === 'globe' ? 'globe' : 'mercator' });
+      } catch {
+        // Ignore projection errors if style hasn't finalized
+      }
+      try {
+        map.setSky(getSkyForStyle(p.activeStyle));
+      } catch {
+        // Ignore sky errors on unsupported environments
+      }
+      if (!offlineFallbackActiveRef.current) {
+        polishBaseStyle(map, p.activeStyle);
+      }
+      ensureCustomSourcesAndLayers(map, p.compact);
+      applySceneData(map, false);
+    };
+
+    const handleUserMove = (ev: { originalEvent?: Event }) => {
+      if (!ev.originalEvent) return;
+      if (!propsRef.current.telemetry) return;
+      if (followRef.current) {
+        followRef.current = false;
+        setIsFollowing(false);
+      }
+    };
+
+    const handleZoom = () => {
+      syncHubVisibility(map);
+    };
+
+    const handleMapError = (ev: ErrorEvent) => {
+      const errObj = ev.error as { name?: string; message?: string } | undefined;
+      const lowerMsg = String(errObj?.message ?? '').toLowerCase();
+      if (errObj?.name === 'AbortError' || lowerMsg.includes('abort')) {
+        return;
+      }
+
+      const sourceId = (ev as ErrorEvent & { sourceId?: string }).sourceId;
+      const browserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const isStyleOrNetworkErr =
+        browserOffline ||
+        lowerMsg.includes('failed to fetch') ||
+        lowerMsg.includes('network');
+      const isTileErr = lowerMsg.includes('tile') || lowerMsg.includes('load');
+
+      if (isStyleOrNetworkErr || isTileErr) {
+        setIsOffline(true);
+        // Only fall back to blank obsidian style if the style itself fails (never on a single tile error).
+        const isStyleLevelFailure = browserOffline || (!sourceId && isStyleOrNetworkErr);
+        if (isStyleLevelFailure && !styleReadyRef.current && !offlineFallbackActiveRef.current) {
+          offlineFallbackActiveRef.current = true;
+          map.setStyle(OFFLINE_FALLBACK_STYLE, { diff: false });
+        }
+      }
+    };
+
+    const handleSourceData = (ev: { sourceId?: string; isSourceLoaded?: boolean }) => {
+      if (
+        ev.isSourceLoaded &&
+        ev.sourceId &&
+        !ev.sourceId.startsWith('ff-') &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine !== false
+      ) {
+        setIsOffline(false);
+      }
+    };
+
+    map.on('style.load', handleStyleLoad);
+    map.on('dragstart', handleUserMove);
+    map.on('wheel', handleUserMove);
+    map.on('touchstart', handleUserMove);
+    map.on('rotatestart', handleUserMove);
+    map.on('pitchstart', handleUserMove);
+    map.on('zoom', handleZoom);
+    map.on('error', handleMapError);
+    map.on('sourcedata', handleSourceData);
+
+    const handleOnline = () => {
+      setIsOffline(false);
+      if (offlineFallbackActiveRef.current && mapRef.current) {
+        offlineFallbackActiveRef.current = false;
+        styleReadyRef.current = false;
+        mapRef.current.setStyle(resolveStyleInput(propsRef.current.activeStyle, false), {
+          diff: false,
+        });
+      }
+    };
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        scheduleSceneUpdate(false);
+      } else if (pendingTimerRef.current !== null) {
+        window.clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        map.resize();
+      });
+      resizeObserver.observe(containerRef.current);
+    }
+
+    mapRef.current = map;
+
+    return () => {
+      if (pendingTimerRef.current !== null) {
+        window.clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+      resizeObserver?.disconnect();
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      clearMarkerMap(endpointMarkersRef.current);
+      clearMarkerMap(hubMarkersRef.current);
+      removeAircraftMarker();
+      map.off('style.load', handleStyleLoad);
+      map.off('dragstart', handleUserMove);
+      map.off('wheel', handleUserMove);
+      map.off('touchstart', handleUserMove);
+      map.off('rotatestart', handleUserMove);
+      map.off('pitchstart', handleUserMove);
+      map.off('zoom', handleZoom);
+      map.off('error', handleMapError);
+      map.off('sourcedata', handleSourceData);
+      map.remove();
+      mapRef.current = null;
+      styleReadyRef.current = false;
+      styleEffectMountedRef.current = false;
+      initialCameraAppliedRef.current = false;
+      hasFittedStaticRef.current = false;
+    };
+  }, []);
+
+  // Switch map style cleanly (re-applies route/layers/projection on style.load).
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (!styleEffectMountedRef.current) {
+      styleEffectMountedRef.current = true;
+      return;
+    }
+
+    const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (currentStyleIdRef.current === activeStyle && !offlineFallbackActiveRef.current) return;
+    if (offlineNow && offlineFallbackActiveRef.current && currentStyleIdRef.current === activeStyle) {
+      return;
+    }
+
+    currentStyleIdRef.current = activeStyle;
+    offlineFallbackActiveRef.current = offlineNow;
+    styleReadyRef.current = false;
+    map.setStyle(resolveStyleInput(activeStyle, offlineNow), { diff: false });
+  }, [activeStyle]);
+
+  // Switch 3D Globe vs 2D Flat Mercator projection immediately.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+    try {
+      map.setProjection({ type: mode === 'globe' ? 'globe' : 'mercator' });
+      map.setSky(getSkyForStyle(activeStyle));
+    } catch {
+      // Style may still be swapping
+    }
+    if (propsRef.current.telemetry && followRef.current) {
+      scheduleSceneUpdate(true);
+    } else if (propsRef.current.telemetry && !followRef.current && mode === 'flat') {
+      map.easeTo({ pitch: 0, duration: 350, essential: true });
+    } else if (!propsRef.current.telemetry) {
+      hasFittedStaticRef.current = false;
+      scheduleSceneUpdate(true);
+    }
+  }, [mode]);
+
+  // Reset static fit when route or history set changes.
+  useEffect(() => {
+    hasFittedStaticRef.current = false;
+    initialCameraAppliedRef.current = false;
+    followRef.current = true;
+    setIsFollowing(true);
+    scheduleSceneUpdate(true);
+  }, [origin?.iata, destination?.iata, historyRoutes]);
+
+  // Throttled live telemetry / route / marker update.
+  useEffect(() => {
+    scheduleSceneUpdate(false);
+  }, [telemetry, aircraft?.id, compact, airports]);
+
+  const handleStyleSelect = (nextStyle: MapStyleId) => {
+    if (onMapStyleChange) {
+      onMapStyleChange(nextStyle);
+    } else {
+      setInternalStyle(nextStyle);
     }
   };
 
-  const captionText = telemetry
-    ? `${telemetry.position.lat >= 0 ? telemetry.position.lat.toFixed(1) + 'N' : Math.abs(telemetry.position.lat).toFixed(1) + 'S'}  ${telemetry.position.lon >= 0 ? telemetry.position.lon.toFixed(1) + 'E' : Math.abs(telemetry.position.lon).toFixed(1) + 'W'}`
-    : mode === 'globe'
-      ? 'ORTHOGRAPHIC'
-      : 'NATURAL EARTH';
+  const handleRecenter = () => {
+    followRef.current = true;
+    setIsFollowing(true);
+    scheduleSceneUpdate(true);
+  };
 
-  const rootClasses = [
-    'ff-map',
-    `ff-map--${mode}`,
-    compact ? 'ff-map--compact' : '',
-    interactive ? 'ff-map--interactive' : '',
-    isDragging ? 'ff-map--dragging' : '',
-    className,
-  ]
-    .filter(Boolean)
-    .join(' ');
+  const modeLabel = mode === 'globe' ? '3D GLOBE' : '2D FLAT';
+  const remKm = telemetry ? Math.round(telemetry.distanceRemainingKm) : 0;
+  const remNm = telemetry ? Math.round(kmToNm(telemetry.distanceRemainingKm)) : 0;
 
   return (
-    <div ref={containerRef} class={rootClasses}>
-      <canvas
-        ref={canvasRef}
-        class="ff-map__canvas"
-        aria-label={
-          origin && destination
-            ? `Flight route map from ${origin.iata} to ${destination.iata}`
-            : 'World flight map'
-        }
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-        onWheel={handleWheel}
-      />
+    <div
+      ref={containerRef}
+      class={`ff-map ff-map--${mode} ${compact ? 'ff-map--compact' : ''} ${
+        interactive && !compact ? 'ff-map--interactive' : ''
+      } ${className}`.trim()}
+      role="region"
+      aria-label={mode === 'globe' ? '3D globe flight route map' : '2D flight route map'}
+    >
+      <div ref={mapHostRef} class="ff-map__viewport" />
 
-      {onModeChange && (
-        <div class="ff-map__controls" role="group" aria-label="Map projection">
-          <div class="ff-map__toggle">
-            <button
-              type="button"
-              class={`ff-map__toggle-btn ${mode === 'globe' ? 'ff-map__toggle-btn--active' : ''}`}
-              aria-pressed={mode === 'globe'}
-              onClick={() => onModeChange('globe')}
-            >
-              GLOBE
-            </button>
-            <button
-              type="button"
-              class={`ff-map__toggle-btn ${mode === 'flat' ? 'ff-map__toggle-btn--active' : ''}`}
-              aria-pressed={mode === 'flat'}
-              onClick={() => onModeChange('flat')}
-            >
-              2D
-            </button>
-          </div>
+      {!compact && isOffline && (
+        <div class="ff-map__offline" role="status" aria-live="polite">
+          <span class="ff-map__offline-dot" aria-hidden="true" />
+          <span>Offline — map tiles unavailable; flight telemetry &amp; routes remain active</span>
         </div>
       )}
 
       {!compact && (
-        <div class="ff-map__caption">
-          <span class="ff-map__caption-dot" aria-hidden="true" />
-          <span>{captionText}</span>
+        <div class="ff-map__controls">
+          <div class="ff-map__toggle" role="group" aria-label="Map style">
+            {STYLE_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                class={`ff-map__toggle-btn ${
+                  activeStyle === opt.id ? 'ff-map__toggle-btn--active' : ''
+                }`}
+                aria-pressed={activeStyle === opt.id}
+                onClick={() => handleStyleSelect(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {onModeChange && (
+            <div class="ff-map__toggle" role="group" aria-label="Map projection">
+              <button
+                type="button"
+                class={`ff-map__toggle-btn ${
+                  mode === 'globe' ? 'ff-map__toggle-btn--active' : ''
+                }`}
+                aria-pressed={mode === 'globe'}
+                onClick={() => onModeChange('globe')}
+              >
+                3D
+              </button>
+              <button
+                type="button"
+                class={`ff-map__toggle-btn ${
+                  mode === 'flat' ? 'ff-map__toggle-btn--active' : ''
+                }`}
+                aria-pressed={mode === 'flat'}
+                onClick={() => onModeChange('flat')}
+              >
+                2D
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {mode === 'globe' && isManual && interactive && (
-        <button
-          type="button"
-          class="ff-map__recenter"
-          onClick={handleRecenter}
-          aria-label="Re-center globe on active flight"
-        >
-          RE-CENTER
+      {!compact && transponderOpen && telemetry && (
+        <div class="ff-transponder" role="dialog" aria-label="Aircraft transponder telemetry">
+          <div class="ff-transponder__header">
+            <div class="ff-transponder__id">
+              <span class="ff-transponder__flight">{flightNumber ?? 'FF ---'}</span>
+              <span class="ff-transponder__aircraft">{aircraft?.name ?? 'Aircraft'}</span>
+            </div>
+            <button
+              type="button"
+              class="ff-transponder__close"
+              aria-label="Close transponder card"
+              onClick={() => setTransponderOpen(false)}
+            >
+              ×
+            </button>
+          </div>
+          <div class="ff-transponder__grid">
+            <div class="ff-transponder__cell">
+              <span class="ff-transponder__label">ALTITUDE</span>
+              <span class="ff-transponder__value">
+                {telemetry.altitudeFt.toLocaleString('en-US')} <span class="ff-transponder__sub">FT</span>
+              </span>
+            </div>
+            <div class="ff-transponder__cell">
+              <span class="ff-transponder__label">GROUND SPEED</span>
+              <span class="ff-transponder__value">
+                {telemetry.groundSpeedKts.toLocaleString('en-US')}{' '}
+                <span class="ff-transponder__sub">KTS</span>
+              </span>
+            </div>
+            <div class="ff-transponder__cell">
+              <span class="ff-transponder__label">TRUE HDG</span>
+              <span class="ff-transponder__value">
+                {String(Math.round(telemetry.headingDeg) % 360).padStart(3, '0')}°
+              </span>
+            </div>
+            <div class="ff-transponder__cell">
+              <span class="ff-transponder__label">REMAINING</span>
+              <span class="ff-transponder__value">
+                {remKm.toLocaleString('en-US')} <span class="ff-transponder__sub">KM</span>{' '}
+                <span class="ff-transponder__sub">/ {remNm.toLocaleString('en-US')} NM</span>
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!compact && telemetry && !isFollowing && (
+        <button type="button" class="ff-map__recenter" onClick={handleRecenter}>
+          <span class="ff-map__recenter-dot" aria-hidden="true" />
+          <span>RE-CENTER</span>
         </button>
+      )}
+
+      {!compact && (
+        <div class="ff-map__caption">
+          <span
+            class={`ff-map__caption-dot ${
+              telemetry && !isFollowing ? 'ff-map__caption-dot--free' : ''
+            }`}
+            aria-hidden="true"
+          />
+          <span>
+            {modeLabel}
+            {telemetry ? (isFollowing ? ' · FOLLOW' : ' · FREE ROAM') : ''}
+          </span>
+        </div>
       )}
     </div>
   );

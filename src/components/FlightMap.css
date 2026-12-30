@@ -1,6 +1,6 @@
-/* FlightFocus — Offline Route Map & 3D Orthographic Globe
+/* FlightFocus — MapLibre GL JS 3D Globe & 2D Aviation Map
  * Strict Braun / Dieter Rams matte instrument styling.
- * No blur filters, no neon glows, no heavy box-shadows.
+ * Zero blur filters, zero neon glows, zero heavy box-shadows.
  */
 
 .ff-map {
@@ -8,7 +8,7 @@
   width: 100%;
   height: 100%;
   min-height: 220px;
-  background-color: var(--bg-obsidian);
+  background-color: #090b0e;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-sm);
   overflow: hidden;
@@ -20,30 +20,68 @@
   min-height: 148px;
 }
 
-.ff-map__canvas {
-  display: block;
+.ff-map__viewport {
   width: 100%;
   height: 100%;
-  touch-action: none;
+  background-color: #090b0e;
 }
 
-.ff-map--interactive.ff-map--globe .ff-map__canvas {
+/* Override MapLibre container defaults to preserve matte instrument look */
+.ff-map .maplibregl-map {
+  font-family: var(--font-sans);
+  background-color: #090b0e;
+}
+
+.ff-map .maplibregl-canvas-container.maplibregl-interactive {
   cursor: grab;
 }
 
-.ff-map--interactive.ff-map--globe.ff-map--dragging .ff-map__canvas {
+.ff-map .maplibregl-canvas-container.maplibregl-interactive:active {
   cursor: grabbing;
 }
 
-/* Top-right projection switcher (GLOBE / 2D) */
+.ff-map .maplibregl-ctrl-attrib {
+  background-color: rgba(13, 15, 18, 0.82);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  border-top: 1px solid var(--border-hairline);
+  border-left: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs) 0 0 0;
+  padding: 2px 6px;
+}
+
+.ff-map .maplibregl-ctrl-attrib a {
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.ff-map .maplibregl-ctrl-attrib a:hover {
+  color: var(--accent-amber);
+}
+
+.ff-map .maplibregl-ctrl-attrib-button {
+  background-color: rgba(21, 24, 30, 0.9);
+  border: 1px solid var(--border-hairline);
+  filter: invert(0.82) contrast(0.85);
+}
+
+.ff-map--compact .maplibregl-ctrl-bottom-right,
+.ff-map--compact .maplibregl-ctrl-bottom-left {
+  display: none;
+}
+
+/* Top-right controls: style pill + projection pill */
 .ff-map__controls {
   position: absolute;
   top: var(--space-2);
   right: var(--space-2);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
-  z-index: 2;
+  justify-content: flex-end;
+  gap: 6px;
+  z-index: 6;
   pointer-events: none;
 }
 
@@ -54,14 +92,14 @@
 .ff-map__toggle {
   display: inline-flex;
   align-items: stretch;
-  background-color: var(--bg-surface);
+  background-color: rgba(21, 24, 30, 0.94);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-xs);
   overflow: hidden;
 }
 
 .ff-map__toggle-btn {
-  padding: 4px 9px;
+  padding: 4px 8px;
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 500;
@@ -72,7 +110,9 @@
   border: 0;
   border-right: 1px solid var(--border-hairline);
   line-height: 1.2;
-  transition: color var(--dur-fast) var(--ease-instrument),
+  cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease-instrument),
     background-color var(--dur-fast) var(--ease-instrument);
 }
 
@@ -88,46 +128,59 @@
 .ff-map__toggle-btn--active {
   color: var(--text-inverse);
   background-color: var(--accent-amber);
-  font-weight: 600;
+  font-weight: 700;
 }
 
+/* Bottom-right RE-CENTER / Follow pill */
 .ff-map__recenter {
   position: absolute;
-  bottom: var(--space-2);
+  bottom: 26px;
   right: var(--space-2);
-  z-index: 2;
-  padding: 4px 8px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
   font-family: var(--font-mono);
   font-size: 10px;
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: var(--tracking-label);
   text-transform: uppercase;
   color: var(--accent-amber);
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-strong);
+  background-color: rgba(13, 15, 18, 0.94);
+  border: 1px solid var(--accent-amber);
   border-radius: var(--radius-xs);
   line-height: 1.2;
-  transition: border-color var(--dur-fast) var(--ease-instrument),
-    background-color var(--dur-fast) var(--ease-instrument);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-instrument),
+    color var(--dur-fast) var(--ease-instrument);
 }
 
 .ff-map__recenter:hover {
-  border-color: var(--accent-amber);
-  background-color: var(--bg-surface-elevated);
+  background-color: var(--accent-amber);
+  color: var(--text-inverse);
 }
 
-/* Subtle bottom-left mode/hint micro-label */
+.ff-map__recenter-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background-color: currentColor;
+}
+
+/* Bottom-left subtle mode/follow caption */
 .ff-map__caption {
   position: absolute;
   bottom: var(--space-2);
   left: var(--space-2);
-  z-index: 2;
+  z-index: 5;
   pointer-events: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 7px;
-  background-color: rgba(13, 15, 18, 0.88);
+  padding: 3px 8px;
+  background-color: rgba(13, 15, 18, 0.9);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-xs);
   font-family: var(--font-mono);
@@ -145,16 +198,307 @@
   background-color: var(--accent-amber);
 }
 
-.ff-map--compact .ff-map__toggle-btn {
-  padding: 3px 7px;
-  font-size: 9px;
+.ff-map__caption-dot--free {
+  background-color: var(--text-muted);
 }
 
-.ff-map--compact .ff-map__recenter {
-  padding: 3px 6px;
-  font-size: 9px;
+/* Subtle offline fallback banner (top-left) */
+.ff-map__offline {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: 6;
+  max-width: min(360px, calc(100% - 16px));
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  background-color: #15181e;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.3;
+  letter-spacing: 0.03em;
+  color: var(--text-primary);
+  pointer-events: none;
 }
 
-.ff-map--compact .ff-map__caption {
+.ff-map__offline-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-amber);
+}
+
+/* Airport Marker Badges (DOM overlays for crisp offline monospace type) */
+.ff-ap-marker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.ff-ap-marker__ring {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid rgba(245, 197, 66, 0.72);
+  pointer-events: none;
+  animation: ff-ap-pulse 2.4s ease-out infinite;
+}
+
+.ff-ap-marker__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-amber);
+  border: 1.5px solid #0d0f12;
+  flex-shrink: 0;
+}
+
+.ff-ap-marker__badge {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 5px);
+  transform: translateX(-50%);
+  padding: 2px 5px;
+  background-color: var(--accent-amber);
+  color: #0d0f12;
+  border: 1px solid #0d0f12;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.ff-ap-marker--compact .ff-ap-marker__badge {
+  font-size: 9px;
+  padding: 1px 4px;
+}
+
+.ff-ap-marker--compact .ff-ap-marker__ring {
+  width: 18px;
+  height: 18px;
+}
+
+/* Muted Hub / History Airport mini badges */
+.ff-hub-marker {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 4px;
+  background-color: rgba(21, 24, 30, 0.88);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  line-height: 1.15;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.ff-hub-marker__dot {
+  width: 4px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background-color: var(--text-muted);
+}
+
+.ff-hub-marker--visited {
+  color: var(--text-primary);
+  border-color: rgba(245, 197, 66, 0.45);
+}
+
+.ff-hub-marker--visited .ff-hub-marker__dot {
+  background-color: var(--accent-amber);
+}
+
+/* Interactive Aircraft Marker host */
+.ff-aircraft-marker {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  line-height: 0;
+}
+
+.ff-aircraft-marker:focus-visible {
+  outline: 1px solid var(--accent-amber);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+.ff-aircraft-fallback {
+  width: 28px;
+  height: 28px;
+}
+
+/* Interactive Transponder Card (matte obsidian, hairline border, zero blur) */
+.ff-transponder {
+  position: absolute;
+  left: var(--space-3);
+  bottom: 38px;
+  z-index: 7;
+  width: 248px;
+  background-color: #0d0f12;
+  border: 1px solid #242933;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.ff-transponder__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 7px 10px;
+  background-color: #15181e;
+  border-bottom: 1px solid #242933;
+}
+
+.ff-transponder__id {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ff-transponder__flight {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--accent-amber);
+  line-height: 1.2;
+}
+
+.ff-transponder__aircraft {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ff-transponder__close {
+  appearance: none;
+  background: transparent;
+  border: 1px solid #242933;
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ff-transponder__close:hover {
+  border-color: var(--accent-amber);
+  color: var(--text-primary);
+}
+
+.ff-transponder__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background-color: #242933;
+}
+
+.ff-transponder__cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  background-color: #0d0f12;
+}
+
+.ff-transponder__label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.ff-transponder__value {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ff-transponder__sub {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+@keyframes ff-ap-pulse {
+  0% {
+    transform: scale(0.55);
+    opacity: 0.9;
+  }
+  70% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ff-ap-marker__ring {
+    animation: none;
+    opacity: 0.45;
+  }
+}
+
+.ff-map--compact .ff-map__controls,
+.ff-map--compact .ff-map__caption,
+.ff-map--compact .ff-map__recenter,
+.ff-map--compact .ff-transponder,
+.ff-map--compact .ff-map__offline {
   display: none;
+}
+
+@media (max-width: 640px) {
+  .ff-map__offline {
+    top: auto;
+    bottom: 34px;
+    left: var(--space-2);
+    max-width: calc(100% - 16px);
+  }
+
+  .ff-transponder {
+    left: var(--space-2);
+    right: var(--space-2);
+    width: auto;
+    bottom: 38px;
+  }
 }

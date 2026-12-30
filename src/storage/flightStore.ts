@@ -3,6 +3,7 @@ import {
   type ActiveFlightState,
   type FlightSession,
   type MapProjectionMode,
+  type MapStyleId,
   type TimeOfDayMode,
   type UserSettings,
   type WindowViewMode,
@@ -21,6 +22,7 @@ const LS_ACTIVE_FLIGHT = 'flightfocus_active_flight_v1';
 
 const WINDOW_MODES: ReadonlySet<WindowViewMode> = new Set(['wing', 'horizon', 'split', 'pure']);
 const MAP_MODES: ReadonlySet<MapProjectionMode> = new Set(['globe', 'flat']);
+const MAP_STYLES: ReadonlySet<MapStyleId> = new Set(['dark', 'fiord', 'satellite']);
 const TIME_MODES: ReadonlySet<TimeOfDayMode> = new Set(['auto', 'dawn', 'day', 'golden', 'night']);
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
@@ -199,6 +201,10 @@ function mergeSettings(raw: unknown): UserSettings {
       typeof r.lastMapMode === 'string' && MAP_MODES.has(r.lastMapMode as MapProjectionMode)
         ? (r.lastMapMode as MapProjectionMode)
         : DEFAULT_USER_SETTINGS.lastMapMode,
+    lastMapStyle:
+      typeof r.lastMapStyle === 'string' && MAP_STYLES.has(r.lastMapStyle as MapStyleId)
+        ? (r.lastMapStyle as MapStyleId)
+        : DEFAULT_USER_SETTINGS.lastMapStyle,
     timeOfDay:
       typeof r.timeOfDay === 'string' && TIME_MODES.has(r.timeOfDay as TimeOfDayMode)
         ? (r.timeOfDay as TimeOfDayMode)

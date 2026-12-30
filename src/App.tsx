@@ -37,6 +37,7 @@ import {
   type FlightPlan,
   type FlightSession,
   type MapProjectionMode,
+  type MapStyleId,
   type UserSettings,
 } from './types';
 import './App.css';
@@ -494,6 +495,13 @@ export function App() {
     [handleUpdateSettings],
   );
 
+  const handleMapStyleChange = useCallback(
+    (mapStyle: MapStyleId) => {
+      handleUpdateSettings({ lastMapStyle: mapStyle });
+    },
+    [handleUpdateSettings],
+  );
+
   const completedCount = useMemo(
     () => sessions.filter((session) => !session.aborted).length,
     [sessions],
@@ -605,9 +613,14 @@ export function App() {
               <FlightMap
                 origin={activeContext.origin}
                 destination={activeContext.destination}
+                aircraft={activeContext.aircraft}
+                flightNumber={activeFlight.plan.flightNumber}
+                airports={AIRPORTS}
                 telemetry={activeContext.telemetry}
                 mode={settings.lastMapMode}
                 onModeChange={handleMapModeChange}
+                mapStyle={settings.lastMapStyle}
+                onMapStyleChange={handleMapStyleChange}
                 compact={compact}
                 interactive={!compact}
               />
@@ -643,6 +656,9 @@ export function App() {
               <FlightMap
                 mode={settings.lastMapMode}
                 onModeChange={handleMapModeChange}
+                mapStyle={settings.lastMapStyle}
+                onMapStyleChange={handleMapStyleChange}
+                airports={AIRPORTS}
                 historyRoutes={routes}
                 interactive
               />
