@@ -97,6 +97,20 @@ interface CityLight {
   alpha: number;
 }
 
+interface CityBlock {
+  x: number; // normalized wrapping lane
+  depth: number; // 0.05..0.96 perspective depth
+  w: number;
+  h: number;
+  tone: 0 | 1 | 2; // 0 = sodium amber, 1 = warm white, 2 = cool LED white
+  alpha: number;
+}
+
+interface CityArterial {
+  width: number;
+  alpha: number;
+}
+
 const STARS: StarDef[] = (() => {
   const rnd = seeded(4207);
   const out: StarDef[] = [];
@@ -143,6 +157,47 @@ const CITY_LIGHTS: CityLight[] = (() => {
       warm: rnd() > 0.28,
       alpha: 0.35 + rnd() * 0.65,
     });
+  }
+  return out;
+})();
+
+const CITY_ARTERIALS: CityArterial[] = (() => {
+  const out: CityArterial[] = [];
+  const count = 13;
+  for (let i = 0; i < count; i++) {
+    out.push({
+      width: i % 3 === 0 ? 1.35 : 0.85,
+      alpha: i % 3 === 0 ? 0.48 : 0.28,
+    });
+  }
+  return out;
+})();
+
+const CITY_CROSS_COUNT = 9;
+
+const CITY_BLOCKS: CityBlock[] = (() => {
+  const rnd = seeded(7331);
+  const out: CityBlock[] = [];
+  // Clustered urban neighborhoods aligned near arterial corridors
+  const clusters = [
+    { cx: 0.16, cz: 0.38, spreadX: 0.14, spreadZ: 0.24, count: 28 },
+    { cx: 0.48, cz: 0.52, spreadX: 0.22, spreadZ: 0.3, count: 44 },
+    { cx: 0.82, cz: 0.44, spreadX: 0.16, spreadZ: 0.25, count: 30 },
+    { cx: 0.32, cz: 0.76, spreadX: 0.26, spreadZ: 0.18, count: 26 },
+    { cx: 0.72, cz: 0.78, spreadX: 0.22, spreadZ: 0.16, count: 24 },
+  ];
+  for (const c of clusters) {
+    for (let i = 0; i < c.count; i++) {
+      const r = rnd();
+      out.push({
+        x: c.cx + (rnd() + rnd() - 1) * c.spreadX,
+        depth: clamp(c.cz + (rnd() + rnd() - 1) * c.spreadZ, 0.05, 0.96),
+        w: 1.0 + rnd() * 2.1,
+        h: 0.7 + rnd() * 1.1,
+        tone: r < 0.52 ? 0 : r < 0.82 ? 1 : 2,
+        alpha: 0.32 + rnd() * 0.62,
+      });
+    }
   }
   return out;
 })();
@@ -300,13 +355,14 @@ function resolveSkyPalette(mode: TimeOfDayMode, lon: number, altitudeFt: number,
   };
 }
 
-/** Render realistic under-wing engine nacelle */
+/** Render realistic under-wing engine nacelle with optional chevron sawtooth edge */
 function drawEngineNacelle(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   scale: number,
-  sky: SkyPalette
+  sky: SkyPalette,
+  chevron = false
 ): void {
   ctx.save();
   ctx.translate(x, y);
@@ -326,8 +382,18 @@ function drawEngineNacelle(
   ctx.beginPath();
   ctx.moveTo(-26, -4);
   ctx.quadraticCurveTo(0, -8, 24, -4);
-  ctx.lineTo(31, 4);
-  ctx.lineTo(25, 16);
+  if (chevron) {
+    // Signature scalloped chevron aft cowling (B787-9 / B777-300ER / B747-8)
+    ctx.lineTo(29, -1.5);
+    ctx.lineTo(25, 2.5);
+    ctx.lineTo(31, 6.2);
+    ctx.lineTo(25, 10);
+    ctx.lineTo(28, 13.5);
+    ctx.lineTo(23, 16.2);
+  } else {
+    ctx.lineTo(31, 4);
+    ctx.lineTo(25, 16);
+  }
   ctx.quadraticCurveTo(0, 20, -24, 15);
   ctx.quadraticCurveTo(-30, 6, -26, -4);
   ctx.closePath();
@@ -364,7 +430,111 @@ function drawEngineNacelle(
   ctx.restore();
 }
 
-/** Draw aircraft wing silhouette matching WingletStyle + EngineCount */
+/** Render ATR 72-600 outboard turboprop nacelle + spinning propeller blur disc */
+function drawTurbopropNacelle(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  sky: SkyPalette,
+  timeSec: number,
+  rpmFrac: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+
+  // Under-high-wing sleek long turboprop nacelle
+  ctx.beginPath();
+  ctx.moveTo(-26, -6);
+  ctx.quadraticCurveTo(0, -10, 26, -4);
+  ctx.lineTo(42, 3);
+  ctx.lineTo(38, 10);
+  ctx.quadraticCurveTo(8, 13, -24, 10);
+  ctx.quadraticCurveTo(-30, 4, -26, -6);
+  ctx.closePath();
+
+  const bodyGrad = ctx.createLinearGradient(0, -9, 0, 12);
+  bodyGrad.addColorStop(0, lerpColor(sky.wingLight, [255, 255, 255], 0.1));
+  bodyGrad.addColorStop(0.55, lerpColor(sky.wingMid, sky.wingDark, 0.25));
+  bodyGrad.addColorStop(1, lerpColor(sky.wingDark, [10, 12, 16], 0.45));
+  ctx.fillStyle = bodyGrad;
+  ctx.fill();
+  ctx.strokeStyle = lerpColor(sky.wingDark, [0, 0, 0], 0.35);
+  ctx.lineWidth = 0.8;
+  ctx.stroke();
+
+  // Intake scoop below spinner
+  ctx.beginPath();
+  ctx.ellipse(-25, 6.5, 4.5, 3.2, 0.1, 0, Math.PI * 2);
+  ctx.fillStyle = lerpColor([14, 16, 22], sky.wingDark, 0.25);
+  ctx.fill();
+
+  // Exhaust stub aft-side
+  ctx.beginPath();
+  ctx.moveTo(22, 4);
+  ctx.lineTo(32, 6);
+  ctx.lineTo(30, 11);
+  ctx.lineTo(20, 9);
+  ctx.closePath();
+  ctx.fillStyle = lerpColor(sky.wingDark, [18, 20, 24], 0.55);
+  ctx.fill();
+
+  // Spinning propeller blur disc (smoothly animated within 30 FPS budget, zero shadowBlur)
+  const discX = -32;
+  const discY = 2;
+  const discRx = 7.5;
+  const discRy = 44;
+
+  // Soft translucent prop disc sweep
+  ctx.beginPath();
+  ctx.ellipse(discX, discY, discRx, discRy, -0.06, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(${Math.round(sky.edgeTint[0])},${Math.round(sky.edgeTint[1])},${Math.round(sky.edgeTint[2])},${(0.08 + rpmFrac * 0.08).toFixed(2)})`;
+  ctx.fill();
+  ctx.strokeStyle = `rgba(${Math.round(sky.edgeTint[0])},${Math.round(sky.edgeTint[1])},${Math.round(sky.edgeTint[2])},${(0.16 + rpmFrac * 0.1).toFixed(2)})`;
+  ctx.lineWidth = 0.7;
+  ctx.stroke();
+
+  // Rotating subtle blade sweep streaks (6-blade ATR 72-600 propeller cue)
+  const spinAngle = rpmFrac > 0.02 ? timeSec * (14 + rpmFrac * 18) : 0.4;
+  ctx.save();
+  ctx.translate(discX, discY);
+  ctx.rotate(-0.06);
+  ctx.scale(discRx / discRy, 1);
+  const bladeCount = 6;
+  const bladeAlpha = rpmFrac > 0.1 ? 0.22 : 0.55;
+  for (let i = 0; i < bladeCount; i++) {
+    const a = spinAngle + (i / bladeCount) * Math.PI * 2;
+    const bx = Math.cos(a) * discRy;
+    const by = Math.sin(a) * discRy;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(bx, by);
+    ctx.strokeStyle =
+      rpmFrac > 0.1
+        ? `rgba(${Math.round(sky.wingLight[0])},${Math.round(sky.wingLight[1])},${Math.round(sky.wingLight[2])},${bladeAlpha.toFixed(2)})`
+        : `rgba(24,28,34,${bladeAlpha.toFixed(2)})`;
+    ctx.lineWidth = rpmFrac > 0.1 ? 6 : 4;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Dark conical propeller spinner
+  ctx.beginPath();
+  ctx.moveTo(-26, -4.5);
+  ctx.quadraticCurveTo(-36, 0, -40, 2);
+  ctx.quadraticCurveTo(-36, 4.5, -26, 8);
+  ctx.closePath();
+  ctx.fillStyle = lerpColor([28, 32, 40], sky.wingDark, 0.3);
+  ctx.fill();
+  ctx.strokeStyle = lerpColor(sky.edgeTint, sky.wingLight, 0.5);
+  ctx.lineWidth = 0.7;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+/** Draw aircraft-specific wing silhouette differentiating all 8 fleet aircraft */
 function drawWing(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -372,52 +542,114 @@ function drawWing(
   aircraft: Aircraft,
   sky: SkyPalette,
   vibY: number,
-  timeSec: number
+  timeSec: number,
+  rpmFrac: number
 ): void {
+  const id = aircraft.id;
   const style = aircraft.wingletStyle;
+  const isDelta = id === 'concorde' || style === 'delta';
+  const isHighStraight = id === 'atr72-600' || style === 'straight';
+  const isQuad = id === 'b747-8' || aircraft.engineCount === 4;
+  const isChevronTwin = id === 'b787-9' || id === 'b777-300er';
+  const isScimitar = id === 'a350-900' || id === 'g650' || style === 'blended';
+  const isSharklet = !isScimitar && (id === 'a320neo' || style === 'sharklet');
+  const isRaked = !isDelta && !isHighStraight && (isQuad || isChevronTwin || style === 'raked');
+  const hasUnderwingNacelle = !isDelta && !isHighStraight && id !== 'g650';
+
   ctx.save();
   ctx.translate(0, vibY);
 
   // Subtle leading-to-trailing wing surface gradient
-  const wingGrad = ctx.createLinearGradient(0, h * 0.48, w * 0.72, h * 0.92);
-  wingGrad.addColorStop(0, lerpColor(sky.wingLight, sky.edgeTint, 0.25));
+  const wingGrad = ctx.createLinearGradient(0, isHighStraight ? h * 0.34 : h * 0.48, w * 0.78, h * 0.92);
+  wingGrad.addColorStop(0, lerpColor(sky.wingLight, sky.edgeTint, 0.28));
   wingGrad.addColorStop(0.55, lerpColor(sky.wingMid, sky.wingLight, 0.22));
-  wingGrad.addColorStop(1, lerpColor(sky.wingDark, sky.wingMid, 0.35));
+  wingGrad.addColorStop(1, lerpColor(sky.wingDark, sky.wingMid, 0.32));
 
-  // Window-seat perspective: root near bottom-left edge extending out-and-up toward mid-right
-  const tipX = style === 'delta' ? w * 0.86 : style === 'raked' ? w * 0.84 : w * 0.78;
-  const tipY = style === 'delta' ? h * 0.62 : style === 'straight' ? h * 0.59 : h * 0.56;
+  // Window-seat perspective geometry per aircraft class
+  const tipX = isDelta
+    ? w * 0.87
+    : isRaked
+      ? w * 0.86
+      : isHighStraight
+        ? w * 0.82
+        : isScimitar
+          ? w * 0.81
+          : w * 0.79;
+  const tipY = isDelta
+    ? h * 0.61
+    : isHighStraight
+      ? h * 0.38
+      : isChevronTwin
+        ? h * 0.525 // visible upward wing flex on 787-9 / 777-300ER
+        : isScimitar
+          ? h * 0.55
+          : h * 0.56;
 
   // Under-wing engine nacelle(s) drawn behind/under the wing edge
-  if (style !== 'delta') {
-    if (aircraft.engineCount === 4) {
-      drawEngineNacelle(ctx, w * 0.31, h * 0.74, Math.min(w, h) / 340, sky);
-      drawEngineNacelle(ctx, w * 0.52, h * 0.665, Math.min(w, h) / 480, sky);
+  if (hasUnderwingNacelle) {
+    if (isQuad) {
+      // Boeing 747-8: unmistakable inboard + outboard visible quad-engine pods
+      drawEngineNacelle(ctx, w * 0.29, h * 0.745, Math.min(w, h) / 330, sky, true);
+      drawEngineNacelle(ctx, w * 0.535, h * 0.655, Math.min(w, h) / 465, sky, true);
+    } else if (isChevronTwin) {
+      // B787-9 / B777-300ER: large scalloped chevron turbofan
+      const scaleDiv = id === 'b777-300er' ? 285 : 305;
+      drawEngineNacelle(ctx, w * 0.34, h * 0.73, Math.min(w, h) / scaleDiv, sky, true);
+    } else if (id === 'a350-900') {
+      drawEngineNacelle(ctx, w * 0.34, h * 0.725, Math.min(w, h) / 305, sky, false);
     } else {
-      drawEngineNacelle(ctx, w * 0.35, h * 0.725, Math.min(w, h) / 320, sky);
+      drawEngineNacelle(ctx, w * 0.35, h * 0.725, Math.min(w, h) / 320, sky, false);
     }
   }
 
   // Main wing body polygon
   ctx.beginPath();
-  if (style === 'delta') {
+  if (isDelta) {
     // Concorde sweeping ogival delta wing
     ctx.moveTo(-w * 0.05, h * 1.05);
-    ctx.lineTo(-w * 0.05, h * 0.68);
-    ctx.bezierCurveTo(w * 0.24, h * 0.63, w * 0.54, h * 0.59, tipX, tipY);
-    ctx.lineTo(tipX + w * 0.025, tipY + h * 0.04);
-    ctx.quadraticCurveTo(w * 0.55, h * 0.82, w * 0.22, h * 1.08);
+    ctx.lineTo(-w * 0.05, h * 0.69);
+    ctx.bezierCurveTo(w * 0.24, h * 0.64, w * 0.54, h * 0.585, tipX, tipY);
+    ctx.lineTo(tipX + w * 0.022, tipY + h * 0.036);
+    ctx.quadraticCurveTo(w * 0.56, h * 0.82, w * 0.2, h * 1.08);
     ctx.closePath();
-  } else if (style === 'raked') {
+  } else if (isHighStraight) {
+    // ATR 72-600 high-wing straight-wing profile seated near top-third of cabin window
+    ctx.moveTo(-w * 0.05, h * 0.54);
+    ctx.lineTo(-w * 0.05, h * 0.34);
+    ctx.lineTo(tipX, tipY);
+    ctx.lineTo(tipX + w * 0.015, tipY + h * 0.042);
+    ctx.lineTo(w * 0.16, h * 0.56);
+    ctx.closePath();
+  } else if (isChevronTwin) {
+    // Flexed graceful crescent wing with dramatic swept raked wingtip
+    ctx.moveTo(-w * 0.05, h * 1.04);
+    ctx.lineTo(-w * 0.05, h * 0.65);
+    ctx.quadraticCurveTo(w * 0.36, h * 0.61, w * 0.69, h * 0.565);
+    ctx.lineTo(tipX, tipY - h * 0.022);
+    ctx.lineTo(tipX + w * 0.022, tipY + h * 0.002);
+    ctx.lineTo(w * 0.72, h * 0.615);
+    ctx.quadraticCurveTo(w * 0.44, h * 0.78, w * 0.19, h * 1.06);
+    ctx.closePath();
+  } else if (isRaked) {
+    // B747-8 broad swept wing with raked wingtip
     ctx.moveTo(-w * 0.05, h * 1.04);
     ctx.lineTo(-w * 0.05, h * 0.64);
     ctx.lineTo(w * 0.68, h * 0.585);
-    ctx.lineTo(tipX, tipY - h * 0.015);
+    ctx.lineTo(tipX, tipY - h * 0.016);
     ctx.lineTo(tipX + w * 0.022, tipY + h * 0.008);
     ctx.lineTo(w * 0.71, h * 0.625);
     ctx.lineTo(w * 0.2, h * 1.06);
     ctx.closePath();
+  } else if (isScimitar) {
+    // A350-900 / G650 sleek curved swept wing
+    ctx.moveTo(-w * 0.05, h * 1.05);
+    ctx.lineTo(-w * 0.05, h * 0.64);
+    ctx.quadraticCurveTo(w * 0.42, h * 0.6, tipX, tipY);
+    ctx.lineTo(tipX + w * 0.018, tipY + h * 0.026);
+    ctx.quadraticCurveTo(w * 0.48, h * 0.79, w * 0.21, h * 1.06);
+    ctx.closePath();
   } else {
+    // A320neo crisp swept narrowbody wing
     ctx.moveTo(-w * 0.05, h * 1.05);
     ctx.lineTo(-w * 0.05, h * 0.63);
     ctx.lineTo(tipX, tipY);
@@ -431,38 +663,75 @@ function drawWing(
 
   // Leading-edge specular highlight strip
   ctx.beginPath();
-  if (style === 'delta') {
-    ctx.moveTo(-w * 0.04, h * 0.68);
-    ctx.bezierCurveTo(w * 0.24, h * 0.63, w * 0.54, h * 0.59, tipX, tipY);
-  } else if (style === 'raked') {
+  if (isDelta) {
+    ctx.moveTo(-w * 0.04, h * 0.69);
+    ctx.bezierCurveTo(w * 0.24, h * 0.64, w * 0.54, h * 0.585, tipX, tipY);
+  } else if (isHighStraight) {
+    ctx.moveTo(-w * 0.04, h * 0.34);
+    ctx.lineTo(tipX, tipY);
+  } else if (isChevronTwin) {
+    ctx.moveTo(-w * 0.04, h * 0.65);
+    ctx.quadraticCurveTo(w * 0.36, h * 0.61, w * 0.69, h * 0.565);
+    ctx.lineTo(tipX, tipY - h * 0.022);
+  } else if (isRaked) {
     ctx.moveTo(-w * 0.04, h * 0.64);
     ctx.lineTo(w * 0.68, h * 0.585);
-    ctx.lineTo(tipX, tipY - h * 0.015);
+    ctx.lineTo(tipX, tipY - h * 0.016);
+  } else if (isScimitar) {
+    ctx.moveTo(-w * 0.04, h * 0.64);
+    ctx.quadraticCurveTo(w * 0.42, h * 0.6, tipX, tipY);
   } else {
     ctx.moveTo(-w * 0.04, h * 0.63);
     ctx.lineTo(tipX, tipY);
   }
-  ctx.strokeStyle = lerpColor(sky.edgeTint, [255, 255, 255], 0.16);
+  ctx.strokeStyle = lerpColor(sky.edgeTint, [255, 255, 255], 0.18);
   ctx.lineWidth = Math.max(1.2, h * 0.0045);
   ctx.stroke();
 
-  // Subtle wing panel seam lines & flap track fairings
-  ctx.strokeStyle = lerpColor(sky.wingDark, [0, 0, 0], 0.22);
-  ctx.lineWidth = 0.8;
-  ctx.globalAlpha = 0.45;
-  if (style === 'delta') {
+  // Panel seam lines, slat seams, elevon lines & flap track fairings
+  ctx.strokeStyle = lerpColor(sky.wingDark, [0, 0, 0], 0.25);
+  ctx.lineWidth = 0.85;
+  ctx.globalAlpha = 0.48;
+  if (isDelta) {
+    // Concorde elevon seams along trailing edge
     for (const frac of [0.22, 0.42, 0.62]) {
       ctx.beginPath();
       ctx.moveTo(w * frac, h * lerp(0.65, 0.60, frac));
-      ctx.lineTo(w * (frac + 0.08), h * lerp(0.95, 0.72, frac));
+      ctx.lineTo(w * (frac + 0.08), h * lerp(0.96, 0.71, frac));
       ctx.stroke();
     }
-  } else {
-    // Spar line
     ctx.beginPath();
-    ctx.moveTo(-w * 0.02, h * 0.73);
+    ctx.moveTo(w * 0.17, h * 0.96);
+    ctx.quadraticCurveTo(w * 0.54, h * 0.76, tipX + w * 0.01, tipY + h * 0.025);
+    ctx.stroke();
+  } else if (isHighStraight) {
+    // Straight wing panel seam + aileron hinge line
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.02, h * 0.47);
+    ctx.lineTo(tipX + w * 0.005, tipY + h * 0.032);
+    ctx.stroke();
+  } else {
+    // Spar / flap line
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.02, h * 0.74);
     ctx.lineTo(tipX - w * 0.01, tipY + h * 0.016);
     ctx.stroke();
+
+    // Slat line cues along leading edge (prominent on A320neo & twinjets)
+    if (isSharklet || isScimitar || isChevronTwin) {
+      ctx.beginPath();
+      ctx.moveTo(w * 0.04, h * 0.66);
+      ctx.lineTo(tipX * 0.82, tipY + h * 0.028);
+      ctx.stroke();
+      for (const s of [0.16, 0.34, 0.52, 0.68]) {
+        const sx = lerp(w * 0.0, tipX, s);
+        const sy = lerp(h * 0.64, tipY, s);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + w * 0.012, sy + h * 0.035);
+        ctx.stroke();
+      }
+    }
 
     // Flap track fairings along trailing edge
     ctx.globalAlpha = 0.85;
@@ -482,57 +751,84 @@ function drawWing(
   }
   ctx.globalAlpha = 1;
 
+  // ATR 72-600 outboard turboprop nacelle + spinning propeller blur disc drawn in front of wing edge
+  if (isHighStraight) {
+    drawTurbopropNacelle(ctx, w * 0.38, h * 0.505, Math.min(w, h) / 290, sky, timeSec, rpmFrac);
+  }
+
   // Distinct winglet geometries
   let navX = tipX + w * 0.01;
   let navY = tipY + h * 0.008;
 
-  if (style === 'sharklet') {
+  if (isSharklet) {
     // Tall smoothly swept A320neo sharklet
     ctx.beginPath();
     ctx.moveTo(tipX - w * 0.028, tipY + h * 0.006);
-    ctx.quadraticCurveTo(tipX + w * 0.008, tipY - h * 0.018, tipX + w * 0.032, tipY - h * 0.13);
-    ctx.lineTo(tipX + w * 0.042, tipY - h * 0.125);
+    ctx.quadraticCurveTo(tipX + w * 0.008, tipY - h * 0.02, tipX + w * 0.034, tipY - h * 0.14);
+    ctx.lineTo(tipX + w * 0.044, tipY - h * 0.132);
     ctx.quadraticCurveTo(tipX + w * 0.032, tipY - h * 0.01, tipX + w * 0.018, tipY + h * 0.028);
     ctx.closePath();
     ctx.fillStyle = lerpColor(sky.wingDark, [245, 197, 66], 0.06);
     ctx.fill();
     ctx.strokeStyle = lerpColor(sky.edgeTint, sky.wingLight, 0.5);
-    ctx.lineWidth = 0.9;
+    ctx.lineWidth = 0.95;
     ctx.stroke();
-    navX = tipX + w * 0.022;
+    navX = tipX + w * 0.024;
     navY = tipY + h * 0.004;
-  } else if (style === 'blended') {
-    // Gracefully rounded Boeing 737 blended winglet
+  } else if (isScimitar) {
+    // A350-900 / G650 sweeping curved blended scimitar winglet curving smoothly upward
     ctx.beginPath();
-    ctx.moveTo(tipX - w * 0.022, tipY + h * 0.004);
-    ctx.quadraticCurveTo(tipX + w * 0.004, tipY - h * 0.01, tipX + w * 0.02, tipY - h * 0.095);
-    ctx.lineTo(tipX + w * 0.033, tipY - h * 0.09);
-    ctx.quadraticCurveTo(tipX + w * 0.026, tipY - h * 0.008, tipX + w * 0.018, tipY + h * 0.026);
+    ctx.moveTo(tipX - w * 0.038, tipY + h * 0.01);
+    ctx.bezierCurveTo(
+      tipX + w * 0.01,
+      tipY - h * 0.008,
+      tipX + w * 0.028,
+      tipY - h * 0.068,
+      tipX + w * 0.038,
+      tipY - h * 0.135
+    );
+    ctx.lineTo(tipX + w * 0.048, tipY - h * 0.125);
+    ctx.bezierCurveTo(
+      tipX + w * 0.04,
+      tipY - h * 0.045,
+      tipX + w * 0.028,
+      tipY + h * 0.006,
+      tipX + w * 0.018,
+      tipY + h * 0.028
+    );
     ctx.closePath();
-    ctx.fillStyle = lerpColor(sky.wingMid, sky.wingDark, 0.45);
+    ctx.fillStyle = lerpColor(sky.wingMid, sky.wingDark, 0.42);
     ctx.fill();
-    ctx.strokeStyle = lerpColor(sky.edgeTint, sky.wingLight, 0.45);
-    ctx.lineWidth = 0.9;
+    ctx.strokeStyle = lerpColor(sky.edgeTint, sky.wingLight, 0.55);
+    ctx.lineWidth = 0.95;
     ctx.stroke();
-    navX = tipX + w * 0.018;
-    navY = tipY + h * 0.006;
-  } else if (style === 'straight') {
+    navX = tipX + w * 0.02;
+    navY = tipY + h * 0.005;
+  } else if (isHighStraight) {
     // Classic clean flat wingtip fairing
     ctx.beginPath();
-    ctx.ellipse(tipX + w * 0.01, tipY + h * 0.014, w * 0.01, h * 0.016, -0.35, 0, Math.PI * 2);
+    ctx.ellipse(tipX + w * 0.01, tipY + h * 0.02, w * 0.011, h * 0.022, -0.25, 0, Math.PI * 2);
     ctx.fillStyle = lerpColor(sky.wingDark, sky.wingMid, 0.4);
     ctx.fill();
     navX = tipX + w * 0.016;
-    navY = tipY + h * 0.01;
-  } else if (style === 'raked') {
+    navY = tipY + h * 0.018;
+  } else if (isRaked) {
+    // Sharp raked tip accent strip
+    ctx.beginPath();
+    ctx.moveTo(w * 0.69, h * (isChevronTwin ? 0.565 : 0.585));
+    ctx.lineTo(tipX, tipY - h * (isChevronTwin ? 0.022 : 0.016));
+    ctx.lineTo(tipX + w * 0.018, tipY);
+    ctx.strokeStyle = lerpColor(sky.edgeTint, [255, 255, 255], 0.25);
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
     navX = tipX + w * 0.018;
-    navY = tipY + h * 0.001;
-  } else if (style === 'delta') {
+    navY = tipY - h * 0.004;
+  } else if (isDelta) {
     // Slim Concorde wingtip fence/nav pod
     ctx.beginPath();
     ctx.moveTo(tipX - w * 0.004, tipY);
-    ctx.lineTo(tipX + w * 0.026, tipY + h * 0.036);
-    ctx.lineTo(tipX + w * 0.018, tipY + h * 0.044);
+    ctx.lineTo(tipX + w * 0.024, tipY + h * 0.032);
+    ctx.lineTo(tipX + w * 0.016, tipY + h * 0.04);
     ctx.closePath();
     ctx.fillStyle = lerpColor(sky.wingDark, sky.wingDark, 0);
     ctx.fill();
@@ -747,63 +1043,169 @@ export function CabinWindow({
     ctx.stroke();
     ctx.globalAlpha = 1;
 
-    // 5. Ground lights & runway/apron cues during taxi, climb, descent, landing, and night cruise
+    // 5. Perspective urban city-light grid & runway approach lights during low-altitude phases
     const groundScroll =
       tel.phase === 'TAXI'
-        ? simTimeSec * 0.04
+        ? simTimeSec * 0.035
         : tel.phase === 'TAKEOFF_CLIMB'
-          ? simTimeSec * 0.14
+          ? simTimeSec * 0.13
           : tel.phase === 'DESCENT' || tel.phase === 'LANDING'
-            ? simTimeSec * 0.12
+            ? simTimeSec * 0.11
             : tel.phase === 'CRUISE'
-              ? simTimeSec * 0.015
+              ? simTimeSec * 0.014
               : 0;
 
     if (sky.cityAlpha > 0.05) {
-      const visibilityFactor =
-        tel.phase === 'CRUISE' ? 0.25 : tel.phase === 'BOARDING' || tel.phase === 'ARRIVED' ? 0.55 : 0.95;
-      const baseAlpha = sky.cityAlpha * visibilityFactor;
-      for (let i = 0; i < CITY_LIGHTS.length; i++) {
-        const cl = CITY_LIGHTS[i];
-        const depth = cl.depth;
-        const speedMult = 0.25 + depth * 1.1;
-        const lx = (((cl.x - groundScroll * speedMult) % 1) + 1) % 1 * w;
-        const ly = horizonY + depth * (h - horizonY) * 0.94;
-        const dotSize = cl.size * (0.55 + depth * 0.95) * (1 - altFrac * 0.45);
-        const alpha = cl.alpha * baseAlpha * (0.25 + depth * 0.75);
-        ctx.fillStyle = cl.warm
-          ? `rgba(240, 198, 108, ${alpha.toFixed(2)})`
-          : `rgba(220, 226, 236, ${(alpha * 0.8).toFixed(2)})`;
-        ctx.fillRect(lx, ly, dotSize, dotSize);
+      const groundH = h - horizonY;
+      const isLowAltPhase =
+        tel.phase === 'BOARDING' ||
+        tel.phase === 'TAXI' ||
+        tel.phase === 'LANDING' ||
+        tel.phase === 'ARRIVED' ||
+        ((tel.phase === 'TAKEOFF_CLIMB' || tel.phase === 'DESCENT') && tel.altitudeFt < 14000);
+
+      // Perspective urban grid fades smoothly into atmospheric haze from 0 -> 14,000 ft
+      if (isLowAltPhase) {
+        const lowAltRatio = clamp(tel.altitudeFt / 14000, 0, 1);
+        const gridFade = Math.pow(1 - lowAltRatio, 0.9);
+        const gridAlpha = sky.cityAlpha * gridFade;
+        const vpX = w * 0.5;
+        const zoomScale = lerp(1.0, 0.44, lowAltRatio);
+
+        // Warm sodium-amber perspective arterial avenues radiating from horizon vanishing point
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, horizonY, w, groundH);
+        ctx.clip();
+
+        const artCount = CITY_ARTERIALS.length;
+        const artStep = 2.4 / (artCount - 1);
+        const artShift = (groundScroll * 1.1) % 1;
+        for (let i = 0; i < artCount; i++) {
+          const art = CITY_ARTERIALS[i];
+          const u = -1.2 + (i - artShift) * artStep;
+          const topX = vpX + u * w * 0.14 * zoomScale;
+          const botX = vpX + u * w * 1.02 * zoomScale;
+          const edgeFade = 1 - clamp((Math.abs(u) - 0.85) / 0.45, 0, 1);
+          ctx.beginPath();
+          ctx.moveTo(topX, horizonY + 1);
+          ctx.lineTo(botX, h);
+          ctx.strokeStyle = `rgba(240, 178, 84, ${(art.alpha * gridAlpha * edgeFade).toFixed(2)})`;
+          ctx.lineWidth = art.width * lerp(1, 0.55, lowAltRatio);
+          ctx.stroke();
+        }
+
+        // Seamless perspective cross-street depth bands receding gently across the ground plane
+        const streetShift = (groundScroll * 0.85) % 1;
+        for (let i = 0; i < CITY_CROSS_COUNT; i++) {
+          const d = clamp((i + streetShift) / CITY_CROSS_COUNT, 0.04, 0.98);
+          const sy = horizonY + Math.pow(d, 1.45) * groundH;
+          const alpha = (0.12 + d * 0.28) * gridAlpha;
+          ctx.beginPath();
+          ctx.moveTo(0, sy);
+          ctx.lineTo(w, sy);
+          ctx.strokeStyle = `rgba(232, 184, 104, ${alpha.toFixed(2)})`;
+          ctx.lineWidth = (0.6 + d * 0.7) * lerp(1, 0.6, lowAltRatio);
+          ctx.stroke();
+        }
+
+        // Clustered residential & commercial warm-white/amber city blocks
+        for (let i = 0; i < CITY_BLOCKS.length; i++) {
+          const b = CITY_BLOCKS[i];
+          const depth = b.depth;
+          const speedMult = 0.28 + depth * 1.15;
+          const rawX = (((b.x - groundScroll * speedMult) % 1) + 1) % 1;
+          const lx = vpX + (rawX - 0.5) * w * zoomScale * 1.18;
+          const ly = horizonY + Math.pow(depth, 1.25) * groundH * 0.96;
+          if (lx < -8 || lx > w + 8) continue;
+          const bw = b.w * (0.55 + depth * 1.35) * lerp(1, 0.48, lowAltRatio);
+          const bh = b.h * (0.5 + depth * 1.05) * lerp(1, 0.48, lowAltRatio);
+          const alpha = b.alpha * gridAlpha * (0.28 + depth * 0.72);
+          if (b.tone === 0) {
+            ctx.fillStyle = `rgba(240, 185, 90, ${alpha.toFixed(2)})`;
+          } else if (b.tone === 1) {
+            ctx.fillStyle = `rgba(245, 216, 155, ${(alpha * 0.9).toFixed(2)})`;
+          } else {
+            ctx.fillStyle = `rgba(220, 226, 236, ${(alpha * 0.72).toFixed(2)})`;
+          }
+          ctx.fillRect(lx, ly, bw, bh);
+        }
+
+        // Atmospheric horizon haze veil fading distant city grid naturally into the horizon
+        const hazeGrad = ctx.createLinearGradient(0, horizonY, 0, horizonY + groundH * 0.34);
+        hazeGrad.addColorStop(
+          0,
+          `rgba(${Math.round(sky.horizon[0])},${Math.round(sky.horizon[1])},${Math.round(sky.horizon[2])},${(0.42 + lowAltRatio * 0.35).toFixed(2)})`
+        );
+        hazeGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = hazeGrad;
+        ctx.fillRect(0, horizonY, w, groundH * 0.34);
+        ctx.restore();
+      } else {
+        // High-altitude muted distant city glow dots
+        const baseAlpha = sky.cityAlpha * (tel.phase === 'CRUISE' ? 0.24 : 0.42);
+        for (let i = 0; i < CITY_LIGHTS.length; i++) {
+          const cl = CITY_LIGHTS[i];
+          const depth = cl.depth;
+          const speedMult = 0.25 + depth * 1.1;
+          const lx = ((((cl.x - groundScroll * speedMult) % 1) + 1) % 1) * w;
+          const ly = horizonY + depth * groundH * 0.94;
+          const dotSize = cl.size * (0.55 + depth * 0.95) * (1 - altFrac * 0.45);
+          const alpha = cl.alpha * baseAlpha * (0.25 + depth * 0.75);
+          ctx.fillStyle = cl.warm
+            ? `rgba(240, 198, 108, ${alpha.toFixed(2)})`
+            : `rgba(220, 226, 236, ${(alpha * 0.8).toFixed(2)})`;
+          ctx.fillRect(lx, ly, dotSize, dotSize);
+        }
       }
     }
 
-    // Subtle receding runway edge lights during ground/takeoff/landing
+    // Receding perspective runway edge & approach lights during ground / takeoff / final approach
     if (
       tel.phase === 'TAXI' ||
       tel.phase === 'TAKEOFF_CLIMB' ||
+      tel.phase === 'DESCENT' ||
       tel.phase === 'LANDING' ||
       tel.phase === 'BOARDING' ||
       tel.phase === 'ARRIVED'
     ) {
-      const runwayFade =
-        tel.phase === 'TAKEOFF_CLIMB'
-          ? 1 - clamp(tel.phaseProgress * 1.6, 0, 1)
-          : tel.phase === 'LANDING'
-            ? clamp(tel.phaseProgress * 1.4, 0.2, 1)
-            : 0.7;
-      if (runwayFade > 0.05) {
-        const rowY = horizonY + (h - horizonY) * 0.22;
-        const lightCount = 10;
-        const scrollShift = ((tel.phase === 'TAXI' || tel.phase === 'TAKEOFF_CLIMB' || tel.phase === 'LANDING')
-          ? simTimeSec * 2.2
-          : 0) % 1;
+      let runwayFade = 0;
+      if (tel.phase === 'TAXI' || tel.phase === 'BOARDING' || tel.phase === 'ARRIVED') {
+        runwayFade = 0.72;
+      } else if (tel.phase === 'TAKEOFF_CLIMB') {
+        runwayFade = tel.altitudeFt < 5500 ? 1 - clamp(tel.altitudeFt / 5500, 0, 1) : 0;
+      } else if (tel.phase === 'DESCENT') {
+        runwayFade = tel.altitudeFt < 4500 ? 1 - clamp(tel.altitudeFt / 4500, 0, 1) : 0;
+      } else if (tel.phase === 'LANDING') {
+        runwayFade = clamp(0.35 + tel.phaseProgress * 0.65, 0.35, 1);
+      }
+
+      if (runwayFade > 0.04) {
+        const groundH = h - horizonY;
+        const rwyBoost = clamp(sky.cityAlpha * 0.7 + 0.3, 0.35, 1);
+        const effAlpha = runwayFade * rwyBoost;
+        const scrollShift =
+          tel.phase === 'TAXI' || tel.phase === 'TAKEOFF_CLIMB' || tel.phase === 'LANDING' || tel.phase === 'DESCENT'
+            ? (simTimeSec * 2.4) % 1
+            : 0;
+        const lightCount = 12;
+
+        // Perspective receding runway approach centerline & edge pairs
         for (let i = 0; i < lightCount; i++) {
-          const rx = (((i - scrollShift) / lightCount + 1) % 1) * w;
-          ctx.fillStyle = `rgba(245, 197, 66, ${(0.45 * runwayFade).toFixed(2)})`;
-          ctx.fillRect(rx, rowY, 2.2, 1.8);
-          ctx.fillStyle = `rgba(234, 236, 239, ${(0.28 * runwayFade).toFixed(2)})`;
-          ctx.fillRect(rx + w * 0.04, rowY + (h - rowY) * 0.28, 2.6, 2);
+          const depth = clamp(((i + scrollShift) / lightCount), 0.06, 0.98);
+          const py = horizonY + Math.pow(depth, 1.45) * groundH * 0.78;
+          const halfSpread = w * lerp(0.02, 0.24, depth);
+          const sz = lerp(1.1, 2.8, depth);
+          const a = effAlpha * lerp(0.18, 0.85, depth);
+          // Port & starboard runway edge lights (amber / crisp warm white)
+          ctx.fillStyle = `rgba(245, 197, 66, ${a.toFixed(2)})`;
+          ctx.fillRect(w * 0.5 - halfSpread, py, sz, sz * 0.75);
+          ctx.fillRect(w * 0.5 + halfSpread, py, sz, sz * 0.75);
+          // Centerline approach strobe cues
+          if (i % 2 === 0) {
+            ctx.fillStyle = `rgba(234, 236, 239, ${(a * 0.68).toFixed(2)})`;
+            ctx.fillRect(w * 0.5 - sz * 0.5, py, sz * 0.9, sz * 0.65);
+          }
         }
       }
     }
@@ -862,7 +1264,15 @@ export function CabinWindow({
         vibAmp > 0
           ? Math.sin(simTimeSec * 11) * vibAmp * 0.45 + Math.sin(simTimeSec * 2.1) * vibAmp * 0.85
           : 0;
-      drawWing(ctx, w, h, p.aircraft, sky, vibY, simTimeSec);
+      const rpmFrac =
+        p.paused || tel.phase === 'BOARDING' || tel.phase === 'ARRIVED'
+          ? 0
+          : tel.phase === 'TAXI'
+            ? 0.35
+            : tel.phase === 'TAKEOFF_CLIMB'
+              ? 1
+              : 0.8;
+      drawWing(ctx, w, h, p.aircraft, sky, vibY, simTimeSec, rpmFrac);
     }
   }
 
