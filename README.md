@@ -2,7 +2,7 @@
 
 An offline-first calm focus timer modeled after an instrument-grade flight deck. Pick a focus duration, board a geodesic route between 87 real airports, tear the boarding pass, and work beside a procedural cabin window and live route map.
 
-Design inspiration: Braun / Dieter Rams matte instruments and classic airport departure boards — obsidian (`#0D0F12`), crisp hairlines, signal amber (`#F5C542`), system monospace numerals (`tabular-nums`), zero neon glows, zero blur filters, and zero network dependencies.
+Design inspiration: Braun / Dieter Rams matte instruments and classic airport departure boards — obsidian (`#0D0F12`), crisp hairlines, signal amber (`#F5C542`), system monospace numerals (`tabular-nums`), zero neon glows, zero blur filters, and offline-resilient operation (graceful tile fallback when disconnected).
 
 ## Features
 
@@ -14,8 +14,10 @@ Design inspiration: Braun / Dieter Rams matte instruments and classic airport de
 - **In-Flight HUD**
   - Drift-free `Date.now()` timer with pause/resume, automatic reload recovery, overdue arrival handling, and screen keep-awake
   - Four view modes: **Wing**, **Horizon**, **Split**, and **Pure** (zero-canvas distraction-free timer), plus expandable full-screen **Map**
-  - Offline **FlightMap**: 3D orthographic globe (drag/zoom/re-center) and 2D Natural Earth projection with great-circle arcs and runway alignment vectors
-  - Procedural **CabinWindow**: aircraft-specific wings, engine nacelles, time-of-day sky lighting (`Auto`, `Dawn`, `Day`, `Golden`, `Night`), parallax clouds, stars/city lights, and draggable ribbed window shade
+  - **FlightMap (MapLibre GL JS 3D Globe)**: interactive `3D` globe and `2D` flat Mercator views with 3 free, no-API-key styles (`DARK` OpenFreeMap Dark Aviation, `FIORD` OpenFreeMap Fiord Slate, `SAT` Esri World Imagery) and graceful offline fallback banner keeping routes and telemetry active
+  - **Realistic Airway Corridors**: `src/data/corridors.json` bidirectional airway paths with SID/STAR runway alignment turns, geodesic Catmull-Rom splines, antimeridian-safe GeoJSON route splitting, and Follow Plane / Free Roam + `RE-CENTER` camera tracking
+  - **Aircraft Map Icons & Transponder Card**: 8 bespoke top-down SVG aircraft silhouettes with altitude-offset ground shadow, port/starboard nav lights, high-altitude cruise contrails, and click-to-toggle live transponder card (flight number, aircraft, altitude, ground speed, true heading, distance remaining)
+  - Procedural **CabinWindow**: aircraft-specific wings and nacelles (including ATR 72-600 spinning prop disc), time-of-day sky lighting (`Auto`, `Dawn`, `Day`, `Golden`, `Night`), parallax clouds, night/dusk perspective city-light grid with receding approach lights, and draggable ribbed window shade
   - Synthesized **CabinAudioEngine**: pure Web Audio filtered airflow noise, twin-engine harmonic hum, and phase-triggered seatbelt chimes (zero audio asset files)
 - **Flight Log**
   - Local IndexedDB persistence (with `localStorage` fallback)
@@ -55,8 +57,8 @@ npm run launch
 
 Engineered to stay quiet and cool on modest laptops (e.g., Intel Core i3-10110U / Intel UHD / 8 GB RAM):
 
-- **Lean offline bundle:** ~104 kB total gzipped (including bundled `world-atlas/countries-110m.json` TopoJSON parsed once at module load).
-- **Strict render budget:** Both `FlightMap` and `CabinWindow` cap rendering at `<= 30 FPS`, cap canvas DPR at `<= 2`, stop idle `requestAnimationFrame` loops, and suspend rendering when `document.hidden === true`, paused, in `Pure` mode, or when the window shade is fully closed (`100%`).
+- **Lean bundled assets:** ~348 kB gzipped app shell (`index.js` + `index.css`) plus self-contained MapLibre worker (`maplibre-gl-worker-*.mjs`, 507 kB raw) with zero API keys and no legacy D3/TopoJSON runtime dependency.
+- **Strict render budget:** `FlightMap` caps `pixelRatio <= 1.5`, hides heavy `fill-extrusion` 3D buildings, throttles telemetry/GeoJSON updates to ~15 Hz (`65ms`), and pauses on `document.hidden`. `CabinWindow` caps rendering at `<= 30 FPS`, caps DPR at `<= 2`, stops idle `requestAnimationFrame` loops, and suspends rendering when hidden, paused, in `Pure` mode, or when the window shade is fully closed (`100%`).
 - **No heavy compositing:** Zero `backdrop-filter: blur()`, zero drop-shadow layers, zero continuous CSS filter animations, and pre-generated deterministic sky/cloud/light arrays to avoid per-frame GC churn.
 - **Offline PWA:** Includes `public/manifest.json` and a cache-first service worker (`public/sw.js`).
 
