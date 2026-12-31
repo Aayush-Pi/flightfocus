@@ -9,8 +9,6 @@
   height: 100%;
   min-height: 220px;
   background-color: #090b0e;
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-sm);
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
@@ -74,8 +72,8 @@
 /* Top-right controls: style pill + projection pill + traffic toggle (desktop >= 900px) */
 .ff-map__controls {
   position: absolute;
-  top: var(--space-2);
-  right: var(--space-2);
+  top: 12px;
+  right: 14px;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -85,6 +83,26 @@
   pointer-events: none;
 }
 
+.hud-stage .ff-map__controls {
+  top: 122px;
+}
+
+.hud-stage .ff-map__caption {
+  top: 122px;
+}
+
+.hud-stage .ff-map__offline {
+  top: 156px;
+}
+
+.hud-stage .ff-map__recenter {
+  bottom: 86px;
+}
+
+.hud-stage .ff-transponder {
+  bottom: 86px;
+}
+
 .ff-map__controls > * {
   pointer-events: auto;
 }
@@ -92,14 +110,16 @@
 .ff-map__toggle {
   display: inline-flex;
   align-items: stretch;
-  background-color: rgba(21, 24, 30, 0.94);
+  background-color: var(--bg-glass);
   border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-pill);
+  padding: 2px;
+  gap: 2px;
   overflow: hidden;
 }
 
 .ff-map__toggle-btn {
-  padding: 4px 8px;
+  padding: 5px 10px;
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 500;
@@ -108,7 +128,7 @@
   color: var(--text-muted);
   background-color: transparent;
   border: 0;
-  border-right: 1px solid var(--border-hairline);
+  border-radius: var(--radius-pill);
   line-height: 1.2;
   cursor: pointer;
   transition:
@@ -116,13 +136,9 @@
     background-color var(--dur-fast) var(--ease-instrument);
 }
 
-.ff-map__toggle-btn:last-child {
-  border-right: 0;
-}
-
 .ff-map__toggle-btn:hover:not(.ff-map__toggle-btn--active) {
   color: var(--text-primary);
-  background-color: var(--bg-surface-elevated);
+  background-color: rgba(255, 255, 255, 0.05);
 }
 
 .ff-map__toggle-btn--active {
@@ -139,31 +155,37 @@
 .ff-map__recenter {
   position: absolute;
   bottom: 34px;
-  right: var(--space-2);
+  right: 14px;
   z-index: 6;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px;
+  min-height: 36px;
+  padding: 0 14px;
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: var(--tracking-label);
   text-transform: uppercase;
   color: var(--accent-amber);
-  background-color: rgba(13, 15, 18, 0.94);
-  border: 1px solid var(--accent-amber);
-  border-radius: var(--radius-xs);
+  background-color: var(--bg-glass-solid);
+  border: 1px solid rgba(245, 197, 66, 0.5);
+  border-radius: var(--radius-pill);
   line-height: 1.2;
   cursor: pointer;
   transition:
     background-color var(--dur-fast) var(--ease-instrument),
-    color var(--dur-fast) var(--ease-instrument);
+    color var(--dur-fast) var(--ease-instrument),
+    transform var(--dur-fast) var(--ease-instrument);
 }
 
 .ff-map__recenter:hover {
   background-color: var(--accent-amber);
   color: var(--text-inverse);
+}
+
+.ff-map__recenter:active {
+  transform: scale(0.97);
 }
 
 .ff-map__recenter-dot {
@@ -173,20 +195,20 @@
   background-color: currentColor;
 }
 
-/* Top-left subtle mode/follow caption (keeps bottom-right attribution unobstructed) */
+/* Top-left subtle mode/follow caption */
 .ff-map__caption {
   position: absolute;
-  top: var(--space-2);
-  left: var(--space-2);
+  top: 12px;
+  left: 14px;
   z-index: 5;
   pointer-events: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 8px;
-  background-color: rgba(13, 15, 18, 0.9);
+  padding: 5px 11px;
+  background-color: var(--bg-glass);
   border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-pill);
   font-family: var(--font-mono);
   font-size: 10px;
   letter-spacing: var(--tracking-label);
@@ -414,16 +436,16 @@
   height: 28px;
 }
 
-/* Interactive Transponder Card (matte obsidian, hairline border, zero blur) */
+/* Interactive Transponder Card */
 .ff-transponder {
   position: absolute;
-  left: var(--space-3);
+  left: 14px;
   bottom: 38px;
   z-index: 7;
-  width: 248px;
-  background-color: #0d0f12;
-  border: 1px solid #242933;
-  border-radius: var(--radius-sm);
+  width: 256px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-tile);
   overflow: hidden;
 }
 
@@ -432,9 +454,9 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: 7px 10px;
-  background-color: #15181e;
-  border-bottom: 1px solid #242933;
+  padding: 9px 12px;
+  background-color: var(--bg-obsidian);
+  border-bottom: 1px solid var(--border-hairline);
 }
 
 .ff-transponder__id {
@@ -550,22 +572,22 @@
   }
 
   .ff-map__offline {
-    top: var(--space-2);
-    left: var(--space-2);
-    max-width: calc(100% - 16px);
+    top: 136px;
+    left: var(--space-3);
+    max-width: calc(100% - 24px);
   }
 
   .ff-map__recenter {
-    bottom: 36px;
-    right: var(--space-2);
-    min-height: 36px;
-    padding: 6px 12px;
+    bottom: 84px;
+    right: var(--space-3);
+    min-height: 44px;
+    padding: 0 16px;
   }
 
   .ff-transponder {
-    left: var(--space-2);
-    right: var(--space-2);
+    left: var(--space-3);
+    right: var(--space-3);
     width: auto;
-    bottom: 40px;
+    bottom: 84px;
   }
 }

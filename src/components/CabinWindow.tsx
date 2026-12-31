@@ -2122,6 +2122,7 @@ export function CabinWindow({
   origin,
   destination,
   telemetry,
+  registration,
   viewMode,
   timeOfDay,
   shadeLevel,
@@ -2873,8 +2874,13 @@ export function CabinWindow({
     }
   };
 
-  // Pure Mode: zero canvas, zero RAF, serene distraction-free matte instrument view
+  // Pure Mode: zero canvas, zero RAF, ultra-serene distraction-free instrument view
   if (viewMode === 'pure') {
+    const pureProgressPct = clamp(telemetry.progress * 100, 0, 100);
+    const flLabel =
+      telemetry.altitudeFt >= 10_000
+        ? `FL${Math.round(telemetry.altitudeFt / 100)}`
+        : `${Math.round(telemetry.altitudeFt).toLocaleString()} FT`;
     return (
       <div class={`ff-window ff-window--pure ${compact ? 'ff-window--compact' : ''} ${className}`}>
         <div class="ff-pure">
@@ -2888,13 +2894,33 @@ export function CabinWindow({
           <div class="ff-pure__timer" aria-live="off">
             {formatRemaining(telemetry.remainingMs)}
           </div>
-          <div class="ff-pure__rule" aria-hidden="true" />
+          <div
+            class="ff-pure__progress-track"
+            role="progressbar"
+            aria-label="Flight progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(pureProgressPct)}
+          >
+            <div
+              class="ff-pure__progress-fill"
+              style={{ width: `${pureProgressPct.toFixed(2)}%` }}
+            />
+          </div>
           <div class="ff-pure__meta">
             <span>{aircraft.shortName}</span>
-            <span class="ff-pure__sep" aria-hidden="true">
-              /
-            </span>
+            {registration && (
+              <>
+                <span class="ff-pure__sep" aria-hidden="true">·</span>
+                <span>{registration}</span>
+              </>
+            )}
+            <span class="ff-pure__sep" aria-hidden="true">·</span>
             <span class="ff-pure__phase">{formatPhase(telemetry.phase)}</span>
+            <span class="ff-pure__sep" aria-hidden="true">·</span>
+            <span>{flLabel}</span>
+            <span class="ff-pure__sep" aria-hidden="true">·</span>
+            <span>{Math.round(telemetry.groundSpeedKts)} KTS</span>
           </div>
         </div>
       </div>

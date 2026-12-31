@@ -47,6 +47,7 @@ function isSameAircraftId(a: string, b: string): boolean {
 export function AircraftSelector({
   aircraftList,
   selectedId,
+  registration,
   onSelect,
 }: AircraftSelectorProps) {
   const [open, setOpen] = useState(false);
@@ -135,8 +136,8 @@ export function AircraftSelector({
         <div class="ac-trigger-info">
           <div class="ac-trigger-top">
             <span class="ac-trigger-name">{selectedAircraft?.shortName ?? 'Select Aircraft'}</span>
-            {selectedAircraft && (
-              <span class="ac-trigger-badge mono">{selectedAircraft.category}</span>
+            {registration && (
+              <span class="ac-trigger-badge mono">{registration}</span>
             )}
             {selectedSpeed.badge && (
               <span class="ac-mach-badge tabular">{selectedSpeed.badge}</span>

@@ -77,29 +77,6 @@ function deriveBoardingGate(originIata: string, flightNumber: string): string {
   return `${concourse}${String(gateNum).padStart(2, '0')}`;
 }
 
-function buildBarcodeBars(seed: string, totalWidth = 140, maxBars = 36): Array<{ x: number; w: number }> {
-  let hash = 2166136261;
-  for (let i = 0; i < seed.length; i++) {
-    hash ^= seed.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  const bars: Array<{ x: number; w: number }> = [];
-  let cursor = 0;
-  let idx = 0;
-  while (cursor < totalWidth - 3 && idx < maxBars) {
-    hash ^= hash << 13;
-    hash ^= hash >>> 17;
-    hash ^= hash << 5;
-    const h = hash >>> 0;
-    const barW = (h % 3) + 1;
-    const gapW = ((h >>> 4) % 3) + 1;
-    bars.push({ x: cursor, w: barW });
-    cursor += barW + gapW;
-    idx++;
-  }
-  return bars;
-}
-
 function toLocalDayKey(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -669,11 +646,12 @@ export function FlightLog({
           </div>
         </div>
         <div class="fl-kpi-card">
-          <span class="label-board">Total Distance</span>
+          <span class="label-board">Route Distance</span>
           <div class="fl-kpi-value mono">
             {distanceDisplay}
             <span class="fl-kpi-unit">{distanceUnit.toUpperCase()}</span>
           </div>
+          <span class="fl-kpi-caption mono">Airway Log</span>
         </div>
         <div class="fl-kpi-card">
           <span class="label-board">Current Streak</span>
@@ -692,11 +670,14 @@ export function FlightLog({
         </div>
       </div>
 
-      {/* EQUALIZED KILOMETERS FLOWN ODOMETER & MILESTONES */}
-      <div class="fl-panel fl-odometer-panel" aria-label="Equalized kilometers flown odometer">
+      {/* EQUALIZED FOCUS DISTANCE ODOMETER & MILESTONES */}
+      <div class="fl-panel fl-odometer-panel" aria-label="Focus distance odometer and milestones">
         <div class="fl-odometer-head">
           <div class="fl-odometer-primary">
-            <span class="label-board">Odometer &amp; Milestones · 14 km/min Equalized</span>
+            <div class="fl-odometer-label-row">
+              <span class="label-board">Focus Distance</span>
+              <span class="fl-odometer-caption mono">14 km/min · A320neo eq.</span>
+            </div>
             <div class="fl-odometer-readout mono">
               <span>{odometer.earnedKm.toLocaleString()}</span>
               <span class="fl-odometer-unit">KM</span>
@@ -1089,12 +1070,12 @@ export function FlightLog({
         </div>
       </div>
 
-      {/* COLLECTIBLE STAMPED BOARDING PASS ARCHIVE */}
+      {/* FLIGHT LOGBOOK ARCHIVE — CLEAN TABULAR ROWS */}
       <div class="fl-panel">
         <div class="fl-panel-head">
-          <span class="label-board">Boarding Pass Archive</span>
+          <span class="label-board">Flight Archive</span>
           <span class="fl-panel-hint mono">
-            {sortedSessions.length} LOGGED · SELECT A PASS TO INSPECT
+            {sortedSessions.length} LOGGED · TAP ROW TO INSPECT
           </span>
         </div>
 
@@ -1102,270 +1083,204 @@ export function FlightLog({
           <div class="fl-empty-archive">
             <div class="fl-empty-title">No flights logged yet</div>
             <p class="fl-empty-copy">
-              Book your first focus flight and tear the boarding stub to start collecting stamped boarding passes.
+              Book your first focus flight to begin recording your pilot logbook and Focus Distance milestones.
             </p>
           </div>
         ) : (
-          <div class="fl-archive-list">
-            {sortedSessions.map((session) => {
-              const origin = airportMap.get(session.originIata);
-              const dest = airportMap.get(session.destinationIata);
-              const ac = aircraftMap.get(normalizeAircraftId(session.aircraftId));
-              const tailReg =
-                session.registration?.trim() ||
-                getFleetRegistration(session.aircraftId, origin?.country ?? 'India');
-              const gate =
-                session.gate?.trim().toUpperCase() ||
-                deriveBoardingGate(session.originIata, session.flightNumber);
-              const distPrimary =
-                distanceUnit === 'nm'
-                  ? `${Math.round(session.distanceNm).toLocaleString()} nm`
-                  : `${Math.round(session.distanceKm).toLocaleString()} km`;
-              const isExpanded = expandedId === session.id;
-              const bars = buildBarcodeBars(
-                `${session.id}-${session.flightNumber}-${gate}-${session.seat}`,
-                132,
-                34,
-              );
+          <div class="fl-archive-table">
+            <div class="fl-log-head-row mono" aria-hidden="true">
+              <span>Route</span>
+              <span>Aircraft · Tail</span>
+              <span>Duration</span>
+              <span class="is-right">Status</span>
+            </div>
 
-              return (
-                <article
-                  key={session.id}
-                  class={`fl-pass-card ${session.aborted ? 'is-aborted' : ''} ${
-                    isExpanded ? 'is-expanded' : ''
-                  }`}
-                >
-                  <button
-                    type="button"
-                    class="fl-pass-trigger"
-                    aria-expanded={isExpanded}
-                    onClick={() => {
-                      setExpandedId((prev) => (prev === session.id ? null : session.id));
-                      setConfirmDeleteId(null);
-                    }}
+            <div class="fl-archive-list">
+              {sortedSessions.map((session) => {
+                const origin = airportMap.get(session.originIata);
+                const dest = airportMap.get(session.destinationIata);
+                const ac = aircraftMap.get(normalizeAircraftId(session.aircraftId));
+                const tailReg =
+                  session.registration?.trim() ||
+                  getFleetRegistration(session.aircraftId, origin?.country ?? 'India');
+                const gate =
+                  session.gate?.trim().toUpperCase() ||
+                  deriveBoardingGate(session.originIata, session.flightNumber);
+                const distPrimary =
+                  distanceUnit === 'nm'
+                    ? `${Math.round(session.distanceNm).toLocaleString()} nm`
+                    : `${Math.round(session.distanceKm).toLocaleString()} km`;
+                const isExpanded = expandedId === session.id;
+
+                return (
+                  <article
+                    key={session.id}
+                    class={`fl-log-entry ${session.aborted ? 'is-aborted' : ''} ${
+                      isExpanded ? 'is-expanded' : ''
+                    }`}
                   >
-                    {/* Main Pass Body */}
-                    <div class="fl-pass-main">
-                      <div class="fl-pass-top-bar">
-                        <div class="fl-pass-top-left">
-                          <span class="fl-pass-brand mono">FLIGHTFOCUS</span>
-                          <span class="fl-pass-flight mono">{session.flightNumber}</span>
+                    <button
+                      type="button"
+                      class="fl-log-row-btn"
+                      aria-expanded={isExpanded}
+                      onClick={() => {
+                        setExpandedId((prev) => (prev === session.id ? null : session.id));
+                        setConfirmDeleteId(null);
+                      }}
+                    >
+                      <div class="fl-log-col-route">
+                        <div class="fl-log-route-code mono">
+                          <span>{session.originIata}</span>
+                          <span class="fl-log-arrow" aria-hidden="true">→</span>
+                          <span>{session.destinationIata}</span>
                         </div>
-                        <span class="fl-pass-date mono">
-                          {formatShortDate(session.completedAt || session.startedAt)}
+                        <span class="fl-log-sub">
+                          {formatShortDate(session.completedAt || session.startedAt)} · {session.flightNumber} · {session.intentTag}
                         </span>
                       </div>
 
-                      <div class="fl-pass-route-row">
-                        <div class="fl-pass-stop">
-                          <span class="fl-pass-iata mono">{session.originIata}</span>
-                          <span class="fl-pass-city">{origin?.city ?? session.originIata}</span>
-                        </div>
+                      <div class="fl-log-col-airframe">
+                        <span class="fl-log-airframe-name">{ac?.shortName ?? session.aircraftId}</span>
+                        <span class="fl-log-tail mono">{tailReg}</span>
+                      </div>
 
-                        <span class="fl-pass-arrow mono" aria-hidden="true">
-                          →
+                      <div class="fl-log-col-duration">
+                        <span class="fl-log-dur-val mono">
+                          {formatFocusTime(session.actualDurationMin)}
                         </span>
-
-                        <div class="fl-pass-stop">
-                          <span class="fl-pass-iata mono">{session.destinationIata}</span>
-                          <span class="fl-pass-city">{dest?.city ?? session.destinationIata}</span>
-                        </div>
+                        <span class="fl-log-dist-sub mono">{distPrimary}</span>
                       </div>
 
-                      <div class="fl-pass-meta-grid">
-                        <div class="fl-meta-pair">
-                          <span class="label-board">Gate</span>
-                          <span class="fl-meta-val fl-val-amber mono">{gate}</span>
-                        </div>
-                        <div class="fl-meta-pair">
-                          <span class="label-board">Seat</span>
-                          <span class="fl-meta-val mono">{session.seat}</span>
-                        </div>
-                        <div class="fl-meta-pair">
-                          <span class="label-board">Aircraft</span>
-                          <span class="fl-meta-val" title={`${ac?.shortName ?? session.aircraftId} · ${tailReg}`}>
-                            {ac?.shortName ?? session.aircraftId} · <span class="mono">{tailReg}</span>
-                          </span>
-                        </div>
-                        <div class="fl-meta-pair">
-                          <span class="label-board">Intent</span>
-                          <span class="fl-meta-val">{session.intentTag}</span>
-                        </div>
-                        <div class="fl-meta-pair">
-                          <span class="label-board">Duration</span>
-                          <span class="fl-meta-val mono">
-                            {formatFocusTime(session.actualDurationMin)}
-                          </span>
-                        </div>
-                        <div class="fl-meta-pair">
-                          <span class="label-board">Distance</span>
-                          <span class="fl-meta-val mono">{distPrimary}</span>
-                        </div>
-                      </div>
-
-                      {/* Collectible Ink Stamp */}
-                      <span
-                        class={`fl-pass-stamp mono ${
-                          session.aborted ? 'is-diverted' : 'is-arrived'
-                        }`}
-                      >
-                        {session.aborted ? 'DIVERTED' : 'ARRIVED'}
-                      </span>
-                    </div>
-
-                    {/* Vertical Perforated Divider */}
-                    <div class="fl-pass-perf" aria-hidden="true">
-                      <span class="fl-pass-notch fl-pass-notch-top" />
-                      <span class="fl-pass-perf-line" />
-                      <span class="fl-pass-notch fl-pass-notch-bottom" />
-                    </div>
-
-                    {/* Mini Boarding Stub */}
-                    <div class="fl-pass-stub">
-                      <div class="fl-stub-route mono">
-                        {session.originIata}→{session.destinationIata}
-                      </div>
-                      <div class="fl-stub-pair-row">
-                        <span class="fl-stub-pair mono">
-                          <span class="fl-stub-k">GT</span> {gate}
-                        </span>
-                        <span class="fl-stub-pair mono">
-                          <span class="fl-stub-k">ST</span> {session.seat}
+                      <div class="fl-log-col-status">
+                        <span
+                          class={`fl-status-pill mono ${
+                            session.aborted ? 'is-diverted' : 'is-landed'
+                          }`}
+                        >
+                          {session.aborted ? 'DIVERTED' : 'LANDED'}
                         </span>
                       </div>
-                      <svg
-                        class="fl-stub-barcode"
-                        viewBox="0 0 132 24"
-                        preserveAspectRatio="none"
-                        aria-hidden="true"
-                      >
-                        {bars.map((bar, i) => (
-                          <rect
-                            key={i}
-                            x={bar.x}
-                            y={0}
-                            width={bar.w}
-                            height={24}
-                            fill="currentColor"
-                          />
-                        ))}
-                      </svg>
-                      <span class="fl-stub-fl mono">{session.flightNumber}</span>
-                    </div>
-                  </button>
+                    </button>
 
-                  {/* Expanded Inspection Panel */}
-                  {isExpanded && (
-                    <div class="fl-pass-drawer">
-                      <div class="fl-drawer-grid">
-                        <div class="fl-drawer-item">
-                          <span class="label-board">Departure Airport</span>
-                          <span class="fl-drawer-val">
-                            {origin
-                              ? `${origin.name} (${origin.icao} · RWY ${origin.runway.designator})`
-                              : session.originIata}
-                          </span>
-                        </div>
-                        <div class="fl-drawer-item">
-                          <span class="label-board">Arrival Airport</span>
-                          <span class="fl-drawer-val">
-                            {dest
-                              ? `${dest.name} (${dest.icao} · RWY ${dest.runway.designator})`
-                              : session.destinationIata}
-                          </span>
-                        </div>
-                        <div class="fl-drawer-item">
-                          <span class="label-board">Departed</span>
-                          <span class="fl-drawer-val mono">{formatDateTime(session.startedAt)}</span>
-                        </div>
-                        <div class="fl-drawer-item">
-                          <span class="label-board">
-                            {session.aborted ? 'Diverted At' : 'Arrived'}
-                          </span>
-                          <span class="fl-drawer-val mono">
-                            {formatDateTime(session.completedAt || session.startedAt)}
-                          </span>
-                        </div>
-                        <div class="fl-drawer-item">
-                          <span class="label-board">Planned / Actual</span>
-                          <span class="fl-drawer-val mono">
-                            {formatFocusTime(session.plannedDurationMin)} /{' '}
-                            {formatFocusTime(session.actualDurationMin)}
-                          </span>
-                        </div>
-                        <div class="fl-drawer-item">
-                          <span class="label-board">Distance Logged</span>
-                          <span class="fl-drawer-val mono">
-                            {Math.round(session.distanceKm).toLocaleString()} km ·{' '}
-                            {Math.round(session.distanceNm).toLocaleString()} nm
-                          </span>
-                        </div>
-                        <div class="fl-drawer-item">
-                          <span class="label-board">Airframe &amp; Tail</span>
-                          <span class="fl-drawer-val mono">
-                            {ac?.name ?? session.aircraftId} · {tailReg}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div class="fl-drawer-notes-row">
-                        <div class="fl-drawer-notes">
-                          <span class="label-board">Flight Notes</span>
-                          <p class="fl-notes-text">
-                            {session.notes?.trim()
-                              ? session.notes
-                              : 'No notes recorded for this flight.'}
-                          </p>
-                        </div>
-
-                        {onDeleteSession && (
-                          <div class="fl-drawer-actions">
-                            {confirmDeleteId === session.id ? (
-                              <div class="fl-del-confirm">
-                                <button
-                                  type="button"
-                                  class="fl-del-yes mono"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onDeleteSession(session.id);
-                                    setConfirmDeleteId(null);
-                                    setExpandedId(null);
-                                  }}
-                                >
-                                  Confirm Delete
-                                </button>
-                                <button
-                                  type="button"
-                                  class="fl-del-no mono"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setConfirmDeleteId(null);
-                                  }}
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                class="fl-del-btn mono"
-                                aria-label={`Delete flight ${session.flightNumber}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setConfirmDeleteId(session.id);
-                                }}
-                              >
-                                Remove Pass
-                              </button>
-                            )}
+                    {/* Expanded Inspection Drawer */}
+                    {isExpanded && (
+                      <div class="fl-pass-drawer">
+                        <div class="fl-drawer-grid">
+                          <div class="fl-drawer-item">
+                            <span class="label-board">Departure</span>
+                            <span class="fl-drawer-val">
+                              {origin
+                                ? `${origin.city} · ${origin.icao} (RWY ${origin.runway.designator})`
+                                : session.originIata}
+                            </span>
                           </div>
-                        )}
+                          <div class="fl-drawer-item">
+                            <span class="label-board">Arrival</span>
+                            <span class="fl-drawer-val">
+                              {dest
+                                ? `${dest.city} · ${dest.icao} (RWY ${dest.runway.designator})`
+                                : session.destinationIata}
+                            </span>
+                          </div>
+                          <div class="fl-drawer-item">
+                            <span class="label-board">Gate · Seat</span>
+                            <span class="fl-drawer-val mono">
+                              {gate} · {session.seat}
+                            </span>
+                          </div>
+                          <div class="fl-drawer-item">
+                            <span class="label-board">Departed</span>
+                            <span class="fl-drawer-val mono">{formatDateTime(session.startedAt)}</span>
+                          </div>
+                          <div class="fl-drawer-item">
+                            <span class="label-board">
+                              {session.aborted ? 'Diverted At' : 'Landed'}
+                            </span>
+                            <span class="fl-drawer-val mono">
+                              {formatDateTime(session.completedAt || session.startedAt)}
+                            </span>
+                          </div>
+                          <div class="fl-drawer-item">
+                            <span class="label-board">Route Distance</span>
+                            <span class="fl-drawer-val mono">
+                              {Math.round(session.distanceKm).toLocaleString()} km ·{' '}
+                              {Math.round(session.distanceNm).toLocaleString()} nm
+                            </span>
+                          </div>
+                          <div class="fl-drawer-item">
+                            <span class="label-board">Planned / Actual</span>
+                            <span class="fl-drawer-val mono">
+                              {formatFocusTime(session.plannedDurationMin)} /{' '}
+                              {formatFocusTime(session.actualDurationMin)}
+                            </span>
+                          </div>
+                          <div class="fl-drawer-item">
+                            <span class="label-board">Airframe &amp; Tail</span>
+                            <span class="fl-drawer-val mono">
+                              {ac?.name ?? session.aircraftId} · {tailReg}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div class="fl-drawer-notes-row">
+                          <div class="fl-drawer-notes">
+                            <span class="label-board">Flight Notes</span>
+                            <p class="fl-notes-text">
+                              {session.notes?.trim()
+                                ? session.notes
+                                : 'No notes recorded for this flight.'}
+                            </p>
+                          </div>
+
+                          {onDeleteSession && (
+                            <div class="fl-drawer-actions">
+                              {confirmDeleteId === session.id ? (
+                                <div class="fl-del-confirm">
+                                  <button
+                                    type="button"
+                                    class="fl-del-yes mono"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onDeleteSession(session.id);
+                                      setConfirmDeleteId(null);
+                                      setExpandedId(null);
+                                    }}
+                                  >
+                                    Confirm Delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="fl-del-no mono"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setConfirmDeleteId(null);
+                                    }}
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  class="fl-del-btn mono"
+                                  aria-label={`Delete flight ${session.flightNumber}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setConfirmDeleteId(session.id);
+                                  }}
+                                >
+                                  Remove Entry
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  )}
-                </article>
-              );
-            })}
+                    )}
+                  </article>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>

@@ -466,150 +466,10 @@ export function InFlightHUD({
 
   return (
     <section
-      class={`hud-root ${isPureMode ? 'is-pure' : ''} ${isPaused ? 'is-paused' : ''}`}
+      class={`hud-root ${isPureMode ? 'is-pure' : ''} ${settings.ecoMode ? 'is-eco' : ''} ${isPaused ? 'is-paused' : ''}`}
       aria-label="In-flight instrument panel"
     >
-      {/* TOP TELEMETRY STRIP */}
-      <header class="hud-top-bar">
-        <div class="hud-identity">
-          <div class="hud-route-row">
-            <div class="hud-route mono">
-              <span>{origin.iata}</span>
-              <span class="hud-route-arrow" aria-hidden="true">→</span>
-              <span>{destination.iata}</span>
-            </div>
-            <span
-              class={`hud-phase-badge hud-phase-badge--mobile mono ${
-                isPaused ? 'is-paused' : isArrived ? 'is-arrived' : 'is-live'
-              }`}
-            >
-              {isPaused ? 'HOLD' : PHASE_LABELS[telemetry.phase]}
-            </span>
-            <span
-              class={`hud-seatbelt hud-seatbelt--mobile mono ${isSeatBeltLit ? 'is-lit' : 'is-off'}`}
-              title={isSeatBeltLit ? 'Fasten Seat Belt sign ON' : 'Fasten Seat Belt sign OFF'}
-              aria-label={`Seat belt sign ${isSeatBeltLit ? 'on' : 'off'}`}
-            >
-              <SeatBeltIcon />
-              <span>BELT</span>
-            </span>
-          </div>
-          <div class="hud-badges">
-            <span class="hud-chip mono">{flight.plan.flightNumber}</span>
-            <span class="hud-chip mono">
-              {aircraft.shortName} · {tailRegistration}
-            </span>
-            <span class="hud-chip mono">SEAT {flight.plan.seat}</span>
-            <span class="hud-chip">{flight.plan.intentTag}</span>
-            <span
-              class={`hud-phase-badge hud-phase-badge--desktop mono ${
-                isPaused ? 'is-paused' : isArrived ? 'is-arrived' : 'is-live'
-              }`}
-            >
-              {isPaused ? 'HOLD · PAUSED' : PHASE_LABELS[telemetry.phase]}
-            </span>
-            <span
-              class={`hud-seatbelt hud-seatbelt--desktop mono ${isSeatBeltLit ? 'is-lit' : 'is-off'}`}
-              title={isSeatBeltLit ? 'Fasten Seat Belt sign ON' : 'Fasten Seat Belt sign OFF'}
-              aria-label={`Seat belt sign ${isSeatBeltLit ? 'on' : 'off'}`}
-            >
-              <SeatBeltIcon />
-              <span>SEAT BELT</span>
-            </span>
-          </div>
-        </div>
-
-        <div class="hud-countdown-block">
-          <span class="label-board hud-countdown-label">Remaining</span>
-          <div class="hud-countdown mono">{formatCountdown(telemetry.remainingMs)}</div>
-        </div>
-
-        <div class="hud-telemetry-metrics">
-          <div class="hud-metric">
-            <span class="label-board">Alt</span>
-            <span class="hud-metric-val mono">{altDisplay}</span>
-          </div>
-          <div class="hud-metric hud-metric--speed">
-            <span class="label-board">GS</span>
-            <span class="hud-metric-val mono">{speedDisplay}</span>
-            <span class="hud-metric-sub mono">{tasSubDisplay}</span>
-          </div>
-          <div class="hud-metric">
-            <span class="label-board">Dist</span>
-            <span class="hud-metric-val mono">{distanceRemaining}</span>
-          </div>
-          <div class="hud-metric">
-            <span class="label-board">ETA</span>
-            <span class="hud-metric-val mono">{formatEta(telemetry.etaTimestamp)}</span>
-          </div>
-        </div>
-      </header>
-
-      {/* Hairline Progress Bar */}
-      <div
-        class="hud-progress-rail"
-        role="progressbar"
-        aria-label="Flight progress"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(progressPct)}
-      >
-        <div class="hud-progress-fill" style={{ width: `${progressPct.toFixed(2)}%` }} />
-      </div>
-
-      {/* Single-Line ATC Radio, Next Waypoint & METAR Strip */}
-      <div class="hud-comms-strip" aria-label="ATC radio, active waypoint, and weather">
-        <div class="hud-atc-line" title={atcCallout.fullLine}>
-          <span
-            class={`hud-atc-dot ${isPaused || isArrived ? 'is-idle' : 'is-live'}`}
-            aria-hidden="true"
-          />
-          <span class="hud-atc-freq mono">{atcCallout.frequency}</span>
-          <span class="hud-atc-msg mono">
-            {atcCallout.station} · {atcCallout.message}
-          </span>
-        </div>
-
-        <div class="hud-comms-right">
-          {telemetry.nextWaypointCode && (
-            <span
-              class="hud-wpt-badge mono"
-              title={`Next waypoint ${telemetry.nextWaypointCode}${
-                telemetry.nextWaypointDistNm !== null ? ` (${telemetry.nextWaypointDistNm} NM)` : ''
-              }${telemetry.activeAirway ? ` via ${telemetry.activeAirway}` : ''}`}
-            >
-              <span class="hud-wpt-label">NEXT WPT:</span>
-              <span class="hud-wpt-code">{telemetry.nextWaypointCode}</span>
-              {telemetry.nextWaypointDistNm !== null && (
-                <span class="hud-wpt-dist">· {telemetry.nextWaypointDistNm} NM</span>
-              )}
-              {telemetry.activeAirway && (
-                <span class="hud-wpt-via">· VIA {telemetry.activeAirway}</span>
-              )}
-            </span>
-          )}
-
-          <button
-            type="button"
-            class="hud-metar-badge mono"
-            title={`${activeMetar.raw} (click to toggle ${activeMetarTarget === 'dep' ? 'ARR' : 'DEP'})`}
-            aria-label={`Weather for ${activeMetar.iata}, ${activeMetar.condition}. Click to switch airport`}
-            onClick={() =>
-              setMetarOverride(activeMetarTarget === 'dep' ? 'arr' : 'dep')
-            }
-          >
-            <span class="hud-metar-role">{activeMetarTarget === 'dep' ? 'DEP' : 'ARR'}</span>
-            <span
-              class={`hud-metar-cond is-${activeMetar.condition.toLowerCase()}`}
-            >
-              {activeMetar.condition}
-            </span>
-            <span class="hud-metar-raw">{activeMetar.raw}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* MAIN VIEWPORT STAGE */}
+      {/* EDGE-TO-EDGE FULL-BLEED VIEWPORT STAGE */}
       <div class={`hud-stage ${mapFull ? 'is-map-full' : viewMode === 'split' ? 'is-split' : 'is-window'}`}>
         {mapFull ? (
           <div class="hud-map-full-wrap">
@@ -626,7 +486,7 @@ export function InFlightHUD({
             {!isPureMode && (
               <button
                 type="button"
-                class="hud-open-map-pill mono"
+                class="hud-open-map-pill hud-float-surface mono"
                 onClick={() => setMapFull(true)}
                 aria-label="Open flight map"
               >
@@ -638,135 +498,311 @@ export function InFlightHUD({
         )}
       </div>
 
-      {/* DESKTOP BOTTOM INSTRUMENT CONTROL DECK (>= 900px) */}
-      <footer class="hud-bottom-bar">
-        {/* View Mode + Full Map */}
-        <div class="hud-control-group">
-          <div class="hud-seg-group" role="group" aria-label="View mode">
-            {VIEW_MODES.map((m) => {
-              const active = !mapFull && viewMode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  class={`hud-seg-btn mono ${active ? 'is-active' : ''}`}
-                  onClick={() => {
-                    setMapFull(false);
-                    onUpdateSettings({ lastWindowMode: m.id });
-                  }}
-                >
-                  {m.label}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              class={`hud-seg-btn mono ${mapFull ? 'is-active' : ''}`}
-              aria-pressed={mapFull}
-              onClick={() => setMapFull((prev) => !prev)}
-            >
-              Map
-            </button>
-          </div>
-        </div>
+      {/* FLOATING TOP TELEMETRY CLUSTER (hidden completely in ultra-serene Pure View) */}
+      {!isPureMode && (
+        <header class="hud-top-float">
+          <div class="hud-top-card hud-float-surface">
+            <div class="hud-top-row">
+              <div class="hud-identity">
+                <div class="hud-route-pill mono">
+                  <span class="hud-route-code">{origin.iata}</span>
+                  <span class="hud-route-arrow" aria-hidden="true">→</span>
+                  <span class="hud-route-code">{destination.iata}</span>
+                  <span class="hud-route-sep" aria-hidden="true">·</span>
+                  <span class="hud-route-reg">{tailRegistration}</span>
+                </div>
 
-        {/* Time of Day */}
-        {!isPureMode && (
+                <div class="hud-badges">
+                  <span class="hud-chip mono">{flight.plan.flightNumber}</span>
+                  <span class="hud-chip mono">{aircraft.shortName}</span>
+                  <span class="hud-chip">{flight.plan.intentTag}</span>
+                  <span
+                    class={`hud-phase-badge mono ${
+                      isPaused ? 'is-paused' : isArrived ? 'is-arrived' : 'is-live'
+                    }`}
+                  >
+                    {isPaused ? 'HOLD' : PHASE_LABELS[telemetry.phase]}
+                  </span>
+                  <span
+                    class={`hud-seatbelt mono ${isSeatBeltLit ? 'is-lit' : 'is-off'}`}
+                    title={isSeatBeltLit ? 'Fasten Seat Belt sign ON' : 'Fasten Seat Belt sign OFF'}
+                    aria-label={`Seat belt sign ${isSeatBeltLit ? 'on' : 'off'}`}
+                  >
+                    <SeatBeltIcon />
+                    <span>BELT</span>
+                  </span>
+                </div>
+              </div>
+
+              <div class="hud-countdown-block">
+                <span class="hud-countdown-label mono">REMAINING</span>
+                <div class="hud-countdown mono">{formatCountdown(telemetry.remainingMs)}</div>
+              </div>
+
+              <div class="hud-telemetry-metrics">
+                <div class="hud-metric">
+                  <span class="hud-metric-label mono">ALT</span>
+                  <span class="hud-metric-val mono">{altDisplay}</span>
+                </div>
+                <div class="hud-metric hud-metric--speed">
+                  <span class="hud-metric-label mono">GS</span>
+                  <span class="hud-metric-val mono">{speedDisplay}</span>
+                  <span class="hud-metric-sub mono">{tasSubDisplay}</span>
+                </div>
+                <div class="hud-metric">
+                  <span class="hud-metric-label mono">DIST</span>
+                  <span class="hud-metric-val mono">{distanceRemaining}</span>
+                </div>
+                <div class="hud-metric">
+                  <span class="hud-metric-label mono">ETA</span>
+                  <span class="hud-metric-val mono">{formatEta(telemetry.etaTimestamp)}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Hairline 2px Progress Bar */}
+            <div
+              class="hud-progress-rail"
+              role="progressbar"
+              aria-label="Flight progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(progressPct)}
+            >
+              <div class="hud-progress-fill" style={{ width: `${progressPct.toFixed(2)}%` }} />
+            </div>
+
+            {/* Quiet Single-Line ATC Radio, Next Waypoint & METAR Strip */}
+            <div class="hud-comms-strip" aria-label="ATC radio, active waypoint, and weather">
+              <div class="hud-atc-line" title={atcCallout.fullLine}>
+                <span
+                  class={`hud-atc-dot ${isPaused || isArrived ? 'is-idle' : 'is-live'}`}
+                  aria-hidden="true"
+                />
+                <span class="hud-atc-freq mono">{atcCallout.frequency}</span>
+                <span class="hud-atc-msg mono">
+                  {atcCallout.station} · {atcCallout.message}
+                </span>
+              </div>
+
+              <div class="hud-comms-right">
+                {telemetry.nextWaypointCode && (
+                  <span
+                    class="hud-wpt-badge mono"
+                    title={`Next waypoint ${telemetry.nextWaypointCode}${
+                      telemetry.nextWaypointDistNm !== null ? ` (${telemetry.nextWaypointDistNm} NM)` : ''
+                    }${telemetry.activeAirway ? ` via ${telemetry.activeAirway}` : ''}`}
+                  >
+                    <span class="hud-wpt-label">NEXT WPT</span>
+                    <span class="hud-wpt-code">{telemetry.nextWaypointCode}</span>
+                    {telemetry.nextWaypointDistNm !== null && (
+                      <span class="hud-wpt-dist">· {telemetry.nextWaypointDistNm} NM</span>
+                    )}
+                    {telemetry.activeAirway && (
+                      <span class="hud-wpt-via">· VIA {telemetry.activeAirway}</span>
+                    )}
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  class="hud-metar-badge mono"
+                  title={`${activeMetar.raw} (click to toggle ${activeMetarTarget === 'dep' ? 'ARR' : 'DEP'})`}
+                  aria-label={`Weather for ${activeMetar.iata}, ${activeMetar.condition}. Click to switch airport`}
+                  onClick={() =>
+                    setMetarOverride(activeMetarTarget === 'dep' ? 'arr' : 'dep')
+                  }
+                >
+                  <span class="hud-metar-role">{activeMetarTarget === 'dep' ? 'DEP' : 'ARR'}</span>
+                  <span
+                    class={`hud-metar-cond is-${activeMetar.condition.toLowerCase()}`}
+                  >
+                    {activeMetar.condition}
+                  </span>
+                  <span class="hud-metar-raw">{activeMetar.raw}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </header>
+      )}
+
+      {/* FLOATING DESKTOP BOTTOM INSTRUMENT CONTROL DECK (>= 900px) */}
+      <footer class="hud-bottom-float">
+        <div class="hud-bottom-bar hud-float-surface">
+          {/* View Mode + Full Map */}
           <div class="hud-control-group">
-            <div class="hud-seg-group" role="group" aria-label="Time of day">
-              {TIME_MODES.map((t) => {
-                const active = settings.timeOfDay === t.id;
+            <div class="hud-seg-group" role="group" aria-label="View mode">
+              {VIEW_MODES.map((m) => {
+                const active = !mapFull && viewMode === m.id;
                 return (
                   <button
-                    key={t.id}
+                    key={m.id}
                     type="button"
                     class={`hud-seg-btn mono ${active ? 'is-active' : ''}`}
-                    onClick={() => onUpdateSettings({ timeOfDay: t.id })}
+                    onClick={() => {
+                      setMapFull(false);
+                      onUpdateSettings({ lastWindowMode: m.id });
+                    }}
                   >
-                    {t.label}
+                    {m.label}
                   </button>
                 );
               })}
-            </div>
-          </div>
-        )}
-
-        {/* Audio Controls */}
-        <div class="hud-control-group hud-audio-group">
-          <button
-            type="button"
-            class={`hud-icon-btn mono ${settings.audioEnabled ? 'is-active' : ''}`}
-            aria-label={settings.audioEnabled ? 'Mute cabin audio' : 'Unmute cabin audio'}
-            aria-pressed={settings.audioEnabled}
-            title="Mute / Unmute (M)"
-            onClick={() => onUpdateSettings({ audioEnabled: !settings.audioEnabled })}
-          >
-            <AudioIcon enabled={settings.audioEnabled} />
-            <span>{settings.audioEnabled ? 'SND' : 'MUTE'}</span>
-          </button>
-
-          {!isPureMode && (
-            <>
-              <input
-                type="range"
-                class="hud-volume-slider"
-                min={0}
-                max={1}
-                step={0.05}
-                value={settings.audioVolume}
-                aria-label="Cabin audio volume"
-                onInput={(e) => {
-                  const val = Number((e.currentTarget as HTMLInputElement).value);
-                  onUpdateSettings({
-                    audioVolume: val,
-                    audioEnabled: val > 0 ? true : settings.audioEnabled,
-                  });
-                }}
-              />
               <button
                 type="button"
-                class={`hud-chime-btn mono ${settings.chimesEnabled ? 'is-active' : ''}`}
-                aria-pressed={settings.chimesEnabled}
-                title="Toggle seatbelt chimes"
-                onClick={() => onUpdateSettings({ chimesEnabled: !settings.chimesEnabled })}
+                class={`hud-seg-btn mono ${mapFull ? 'is-active' : ''}`}
+                aria-pressed={mapFull}
+                onClick={() => setMapFull((prev) => !prev)}
               >
-                Chime
+                Map
               </button>
-            </>
+            </div>
+          </div>
+
+          {/* Time of Day */}
+          {!isPureMode && (
+            <div class="hud-control-group">
+              <div class="hud-seg-group" role="group" aria-label="Time of day">
+                {TIME_MODES.map((t) => {
+                  const active = settings.timeOfDay === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      class={`hud-seg-btn mono ${active ? 'is-active' : ''}`}
+                      onClick={() => onUpdateSettings({ timeOfDay: t.id })}
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
+
+          {/* Audio Controls */}
+          <div class="hud-control-group hud-audio-group">
+            <button
+              type="button"
+              class={`hud-icon-btn mono ${settings.audioEnabled ? 'is-active' : ''}`}
+              aria-label={settings.audioEnabled ? 'Mute cabin audio' : 'Unmute cabin audio'}
+              aria-pressed={settings.audioEnabled}
+              title="Mute / Unmute (M)"
+              onClick={() => onUpdateSettings({ audioEnabled: !settings.audioEnabled })}
+            >
+              <AudioIcon enabled={settings.audioEnabled} />
+              <span>{settings.audioEnabled ? 'SND' : 'MUTE'}</span>
+            </button>
+
+            {!isPureMode && (
+              <>
+                <input
+                  type="range"
+                  class="hud-volume-slider"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={settings.audioVolume}
+                  aria-label="Cabin audio volume"
+                  onInput={(e) => {
+                    const val = Number((e.currentTarget as HTMLInputElement).value);
+                    onUpdateSettings({
+                      audioVolume: val,
+                      audioEnabled: val > 0 ? true : settings.audioEnabled,
+                    });
+                  }}
+                />
+                <button
+                  type="button"
+                  class={`hud-chime-btn mono ${settings.chimesEnabled ? 'is-active' : ''}`}
+                  aria-pressed={settings.chimesEnabled}
+                  title="Toggle seatbelt chimes"
+                  onClick={() => onUpdateSettings({ chimesEnabled: !settings.chimesEnabled })}
+                >
+                  Chime
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Actions: Eco, Fullscreen, Pause, Divert */}
+          <div class="hud-control-group hud-actions-group">
+            <button
+              type="button"
+              class={`hud-eco-btn mono ${settings.ecoMode ? 'is-active' : ''}`}
+              aria-label={settings.ecoMode ? 'Disable Eco Mode' : 'Enable Eco Mode'}
+              aria-pressed={settings.ecoMode}
+              title="Eco Mode: 12 FPS + static cruise for <5% CPU"
+              onClick={() => onUpdateSettings({ ecoMode: !settings.ecoMode })}
+            >
+              <span class="hud-eco-dot" aria-hidden="true" />
+              <span>ECO</span>
+            </button>
+
+            <button
+              type="button"
+              class={`hud-icon-btn mono ${isFullscreen ? 'is-active' : ''}`}
+              aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              aria-pressed={isFullscreen}
+              title="Fullscreen (F)"
+              onClick={toggleFullscreen}
+            >
+              <FullscreenIcon active={isFullscreen} />
+              <span>{isFullscreen ? 'EXIT' : 'FULL'}</span>
+            </button>
+
+            <button
+              type="button"
+              class={`hud-pause-btn mono ${isPaused ? 'is-paused' : ''}`}
+              disabled={isArrived}
+              title="Pause / Resume (Space)"
+              onClick={onTogglePause}
+            >
+              {isPaused ? 'Resume' : 'Pause'}
+            </button>
+
+            <button
+              type="button"
+              class="hud-divert-btn mono"
+              disabled={isArrived}
+              onClick={openDivertModal}
+            >
+              <DivertIcon />
+              <span>Divert</span>
+            </button>
+          </div>
         </div>
+      </footer>
 
-        {/* Actions: Eco, Fullscreen, Pause, Divert */}
-        <div class="hud-control-group hud-actions-group">
+      {/* FLOATING MOBILE COMPACT SINGLE-ROW BOTTOM DOCK (< 900px, >= 44px tap targets) */}
+      <footer class="hud-mobile-float" aria-label="Mobile flight controls">
+        <div class="hud-mobile-bar hud-float-surface">
           <button
             type="button"
-            class={`hud-eco-btn mono ${settings.ecoMode ? 'is-active' : ''}`}
-            aria-label={settings.ecoMode ? 'Disable Eco Mode' : 'Enable Eco Mode'}
-            aria-pressed={settings.ecoMode}
-            title="Eco Mode: 12 FPS + static cruise for <5% CPU"
-            onClick={() => onUpdateSettings({ ecoMode: !settings.ecoMode })}
+            class="hud-mobile-view-btn mono"
+            aria-label={`View mode: ${quickViewLabel}. Tap to cycle`}
+            onClick={cycleQuickView}
           >
-            <span class="hud-eco-dot" aria-hidden="true" />
-            <span>ECO</span>
+            <span class="hud-mobile-view-dot" aria-hidden="true" />
+            <span>{quickViewLabel}</span>
           </button>
 
           <button
             type="button"
-            class={`hud-icon-btn mono ${isFullscreen ? 'is-active' : ''}`}
-            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-            aria-pressed={isFullscreen}
-            title="Fullscreen (F)"
-            onClick={toggleFullscreen}
+            class={`hud-mobile-cockpit-btn mono ${drawerOpen ? 'is-active' : ''}`}
+            aria-expanded={drawerOpen}
+            aria-controls="hud-cockpit-drawer"
+            onClick={() => setDrawerOpen((prev) => !prev)}
           >
-            <FullscreenIcon active={isFullscreen} />
-            <span>{isFullscreen ? 'EXIT' : 'FULL'}</span>
+            <CockpitIcon />
+            <span>Cockpit</span>
           </button>
 
           <button
             type="button"
-            class={`hud-pause-btn mono ${isPaused ? 'is-paused' : ''}`}
+            class={`hud-mobile-pause-btn mono ${isPaused ? 'is-paused' : ''}`}
             disabled={isArrived}
-            title="Pause / Resume (Space)"
             onClick={onTogglePause}
           >
             {isPaused ? 'Resume' : 'Pause'}
@@ -774,7 +810,7 @@ export function InFlightHUD({
 
           <button
             type="button"
-            class="hud-divert-btn mono"
+            class="hud-divert-btn hud-mobile-divert-btn mono"
             disabled={isArrived}
             onClick={openDivertModal}
           >
@@ -782,49 +818,6 @@ export function InFlightHUD({
             <span>Divert</span>
           </button>
         </div>
-      </footer>
-
-      {/* MOBILE COMPACT SINGLE-ROW BOTTOM BAR (< 900px) */}
-      <footer class="hud-mobile-bar" aria-label="Mobile flight controls">
-        <button
-          type="button"
-          class="hud-mobile-view-btn mono"
-          aria-label={`View mode: ${quickViewLabel}. Tap to cycle`}
-          onClick={cycleQuickView}
-        >
-          <span class="hud-mobile-view-dot" aria-hidden="true" />
-          <span>{quickViewLabel}</span>
-        </button>
-
-        <button
-          type="button"
-          class={`hud-mobile-cockpit-btn mono ${drawerOpen ? 'is-active' : ''}`}
-          aria-expanded={drawerOpen}
-          aria-controls="hud-cockpit-drawer"
-          onClick={() => setDrawerOpen((prev) => !prev)}
-        >
-          <CockpitIcon />
-          <span>Cockpit</span>
-        </button>
-
-        <button
-          type="button"
-          class={`hud-mobile-pause-btn mono ${isPaused ? 'is-paused' : ''}`}
-          disabled={isArrived}
-          onClick={onTogglePause}
-        >
-          {isPaused ? 'Resume' : 'Pause'}
-        </button>
-
-        <button
-          type="button"
-          class="hud-divert-btn hud-mobile-divert-btn mono"
-          disabled={isArrived}
-          onClick={openDivertModal}
-        >
-          <DivertIcon />
-          <span>Divert</span>
-        </button>
       </footer>
 
       {/* SLIDE-UP COCKPIT DRAWER (flat obsidian scrim, zero blur, zero shadow) */}

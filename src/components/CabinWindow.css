@@ -12,8 +12,6 @@
   align-items: center;
   justify-content: center;
   background-color: var(--bg-obsidian);
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-sm);
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
@@ -258,34 +256,35 @@
   display: none;
 }
 
-/* Pure distraction-free mode — zero canvas, zero RAF */
+/* Pure distraction-free mode — zero canvas, zero RAF, zero blur */
 .ff-window--pure {
   background-color: var(--bg-obsidian);
-  border: 1px solid var(--border-hairline);
-  padding: var(--space-8);
+  border: none;
+  border-radius: 0;
+  padding: var(--space-8) var(--space-6) 88px;
 }
 
 .ff-pure {
   width: 100%;
-  max-width: 520px;
+  max-width: 560px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--space-5);
+  gap: 24px;
   text-align: center;
 }
 
 .ff-pure__route {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: 12px;
   font-family: var(--font-mono);
-  font-size: var(--text-sm);
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: var(--tracking-board);
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--text-primary);
+  color: var(--text-muted);
 }
 
 .ff-pure__arrow {
@@ -294,36 +293,47 @@
 
 .ff-pure__timer {
   font-family: var(--font-mono);
-  font-size: clamp(3rem, 9vw, 5.25rem);
+  font-size: clamp(3.75rem, 11vw, 6.25rem);
   font-weight: 500;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.04em;
   line-height: 1;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
+  margin: 4px 0;
 }
 
-.ff-pure__rule {
-  width: 64px;
-  height: 1px;
-  background-color: var(--border-strong);
+.ff-pure__progress-track {
+  width: min(320px, 76%);
+  height: 2px;
+  background-color: rgba(255, 255, 255, 0.08);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+
+.ff-pure__progress-fill {
+  height: 100%;
+  background-color: var(--accent-amber);
+  transition: width 260ms linear;
 }
 
 .ff-pure__meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: var(--space-4);
+  gap: 8px;
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  letter-spacing: var(--tracking-label);
+  font-size: 11px;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .ff-pure__phase {
-  color: var(--accent-amber);
+  color: var(--text-secondary);
 }
 
 .ff-pure__sep {
-  color: var(--border-strong);
+  color: rgba(255, 255, 255, 0.18);
 }

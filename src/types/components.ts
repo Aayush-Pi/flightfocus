@@ -44,6 +44,7 @@ export interface AircraftMarkerHandle {
 export interface AircraftSelectorProps {
   aircraftList: Aircraft[];
   selectedId: string;
+  registration?: string;
   onSelect: (aircraft: Aircraft) => void;
 }
 
@@ -52,6 +53,7 @@ export interface CabinWindowProps {
   origin: Airport;
   destination: Airport;
   telemetry: FlightTelemetry;
+  registration?: string;
   viewMode: WindowViewMode;
   timeOfDay: TimeOfDayMode;
   shadeLevel: number;

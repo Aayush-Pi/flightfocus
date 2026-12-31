@@ -731,6 +731,7 @@ export function App() {
                 origin={activeContext.origin}
                 destination={activeContext.destination}
                 telemetry={activeContext.telemetry}
+                registration={activeRegistration}
                 viewMode={settings.lastWindowMode}
                 timeOfDay={settings.timeOfDay}
                 shadeLevel={settings.windowShadeLevel}
