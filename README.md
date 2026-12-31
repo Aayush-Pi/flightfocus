@@ -2,7 +2,9 @@
   <img src="public/icon-192.png" alt="FlightFocus icon" width="96" height="96" />
   <h1>FlightFocus</h1>
   <p>An offline-first, low-overhead aviation focus timer for Linux, Web, and Android.</p>
+  <p><strong><a href="https://flightfocus-omega.vercel.app">Live Web App → flightfocus-omega.vercel.app</a></strong></p>
   <p>
+    <a href="https://flightfocus-omega.vercel.app"><img src="https://img.shields.io/badge/Live-Vercel-15181E?style=flat-square&logo=vercel&logoColor=F5C542" alt="Live Demo on Vercel" /></a>
     <img src="https://img.shields.io/badge/TypeScript-5%2B-15181E?style=flat-square&logo=typescript&logoColor=F5C542" alt="TypeScript" />
     <img src="https://img.shields.io/badge/Preact-11-15181E?style=flat-square&logo=preact&logoColor=F5C542" alt="Preact" />
     <img src="https://img.shields.io/badge/Capacitor-Android-15181E?style=flat-square&logo=capacitor&logoColor=F5C542" alt="Capacitor Android" />
