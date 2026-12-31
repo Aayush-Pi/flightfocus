@@ -12,15 +12,13 @@
 
 Inspired by FocusFlight on iOS—built as a free, lightweight, offline-first alternative for Linux and Android.
 
----
-
+<!--
 ## Preview
 
 | Desktop — Booking Deck | Desktop — In-Flight | Android — Mobile Cockpit |
 | :---: | :---: | :---: |
 | ![Desktop Booking](docs/screenshots/desktop-booking.png) | ![Desktop In-Flight](docs/screenshots/desktop-inflight.png) | ![Android In-Flight](docs/screenshots/android-inflight.png) |
-
-<sub>Drop screenshots into <code>docs/screenshots/</code> to populate this table.</sub>
+-->
 
 ---
 
