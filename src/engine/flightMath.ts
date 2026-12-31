@@ -1081,6 +1081,68 @@ function getEffectiveCruiseAltitudeFt(
   );
 }
 
+function computeUpperAirWindComponentKts(
+  originIata: string,
+  destinationIata: string,
+  phase: FlightPhase,
+  phaseProgress: number,
+  progress: number,
+  altitudeFt: number,
+  fieldElevationFt: number,
+  position: GeoPoint,
+  headingDeg: number,
+  aircraft: Aircraft,
+): number {
+  if (phase === 'BOARDING' || phase === 'TAXI' || phase === 'ARRIVED') {
+    return 0;
+  }
+  if (phase === 'LANDING' && phaseProgress >= 0.72) {
+    return 0;
+  }
+
+  const aglFt = Math.max(0, altitudeFt - fieldElevationFt);
+  if (aglFt < 500) {
+    return 0;
+  }
+
+  // Smooth altitude ramp from 0 at 500 ft AGL to 1.0 at FL350+.
+  const rawAltFactor = clamp((aglFt - 500) / 34500, 0, 1);
+  const altFactor = rawAltFactor * rawAltFactor * (3 - 2 * rawAltFactor);
+
+  // Scale gently for turboprops (lower cruise FL250) and supersonic (above tropopause jet core).
+  const profileScale =
+    aircraft.engineType === 'turboprop'
+      ? 0.58
+      : aircraft.engineType === 'supersonic'
+        ? 0.85
+        : 1.0;
+
+  // Deterministic route seed so the same route exhibits smooth, repeatable upper-air winds.
+  const routeKey = `${originIata.trim().toUpperCase()}->${destinationIata.trim().toUpperCase()}`;
+  let hash = 2166136261;
+  for (let i = 0; i < routeKey.length; i++) {
+    hash ^= routeKey.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const phaseOffsetRad = ((hash >>> 0) % 360) * DEG_TO_RAD;
+
+  // Realistic mid-latitude westerly jet-stream bias (peaks near ±42° latitude).
+  const absLat = Math.abs(position.lat);
+  const jetBand = Math.exp(-Math.pow((absLat - 42) / 18, 2));
+  const tradeBand = Math.max(0, 1 - absLat / 24);
+  const eastComponent = Math.sin(normalizeDeg(headingDeg) * DEG_TO_RAD);
+  const westerlyBiasKts = (jetBand * 34 - tradeBand * 6) * eastComponent;
+
+  // Gentle deterministic synoptic variation along the route.
+  const synopticWave =
+    0.65 * Math.sin(phaseOffsetRad + position.lat * 0.09 + position.lon * 0.07) +
+    0.35 * Math.cos(phaseOffsetRad * 1.7 + progress * Math.PI * 1.5);
+  const synopticKts = synopticWave * 18;
+
+  const windKts = Math.round(clamp((westerlyBiasKts + synopticKts) * altFactor * profileScale, -42, 52));
+  return windKts === 0 ? 0 : windKts;
+}
+
 export function computeFlightTelemetry(
   origin: Airport,
   destination: Airport,
@@ -1108,20 +1170,20 @@ export function computeFlightTelemetry(
   let phaseProgress: number;
   let routeProgress: number;
   let altitudeFt: number;
-  let groundSpeedKts: number;
+  let trueAirspeedKtsRaw: number;
 
   if (progress >= PHASE_BOUNDS.LANDING_END) {
     phase = 'ARRIVED';
     phaseProgress = 1;
     routeProgress = 1;
     altitudeFt = destination.elevationFt;
-    groundSpeedKts = 0;
+    trueAirspeedKtsRaw = 0;
   } else if (progress < PHASE_BOUNDS.BOARDING_END) {
     phase = 'BOARDING';
     phaseProgress = progress / PHASE_BOUNDS.BOARDING_END;
     routeProgress = 0;
     altitudeFt = origin.elevationFt;
-    groundSpeedKts = 0;
+    trueAirspeedKtsRaw = 0;
   } else if (progress < PHASE_BOUNDS.TAXI_END) {
     phase = 'TAXI';
     phaseProgress =
@@ -1130,7 +1192,7 @@ export function computeFlightTelemetry(
     routeProgress = 0;
     altitudeFt = origin.elevationFt;
     // Gentle pushback/taxi roll peaking near 22 kts before lining up on the runway.
-    groundSpeedKts = Math.sin(phaseProgress * Math.PI) * 22;
+    trueAirspeedKtsRaw = Math.sin(phaseProgress * Math.PI) * 22;
   } else if (progress < PHASE_BOUNDS.CLIMB_END) {
     phase = 'TAKEOFF_CLIMB';
     phaseProgress =
@@ -1139,7 +1201,7 @@ export function computeFlightTelemetry(
       (progress - PHASE_BOUNDS.TAXI_END) / (PHASE_BOUNDS.LANDING_END - PHASE_BOUNDS.TAXI_END);
     altitudeFt = origin.elevationFt + (cruiseAltFt - origin.elevationFt) * easeOutCubic(phaseProgress);
     const vRotate = Math.min(155, cruiseSpeedKts * 0.45);
-    groundSpeedKts =
+    trueAirspeedKtsRaw =
       phaseProgress < 0.1
         ? (phaseProgress / 0.1) * vRotate
         : vRotate + (cruiseSpeedKts - vRotate) * easeOutCubic((phaseProgress - 0.1) / 0.9);
@@ -1150,7 +1212,7 @@ export function computeFlightTelemetry(
     routeProgress =
       (progress - PHASE_BOUNDS.TAXI_END) / (PHASE_BOUNDS.LANDING_END - PHASE_BOUNDS.TAXI_END);
     altitudeFt = cruiseAltFt;
-    groundSpeedKts = cruiseSpeedKts;
+    trueAirspeedKtsRaw = cruiseSpeedKts;
   } else if (progress < PHASE_BOUNDS.DESCENT_END) {
     phase = 'DESCENT';
     phaseProgress =
@@ -1160,7 +1222,7 @@ export function computeFlightTelemetry(
     altitudeFt =
       cruiseAltFt - (cruiseAltFt - approachAltFt) * easeInOutQuad(phaseProgress);
     const approachSpeedKts = Math.min(170, cruiseSpeedKts * 0.52);
-    groundSpeedKts =
+    trueAirspeedKtsRaw =
       cruiseSpeedKts - (cruiseSpeedKts - approachSpeedKts) * easeInOutQuad(phaseProgress);
   } else {
     phase = 'LANDING';
@@ -1175,18 +1237,35 @@ export function computeFlightTelemetry(
     if (phaseProgress < touchdownPoint) {
       const f = phaseProgress / touchdownPoint;
       altitudeFt = approachAltFt - (approachAltFt - destination.elevationFt) * f;
-      groundSpeedKts = approachSpeedKts - (approachSpeedKts - touchdownSpeedKts) * f;
+      trueAirspeedKtsRaw = approachSpeedKts - (approachSpeedKts - touchdownSpeedKts) * f;
     } else {
       const r = (phaseProgress - touchdownPoint) / (1 - touchdownPoint);
       altitudeFt = destination.elevationFt;
-      groundSpeedKts = touchdownSpeedKts * (1 - easeOutCubic(r));
+      trueAirspeedKtsRaw = touchdownSpeedKts * (1 - easeOutCubic(r));
     }
   }
 
   const sampled = sampleRouteInternal(route, routeProgress);
   const distanceCoveredKm = distanceTotalKm * clamp(routeProgress, 0, 1);
   const distanceRemainingKm = Math.max(0, distanceTotalKm - distanceCoveredKm);
-  const roundedSpeedKts = Math.round(Math.max(0, groundSpeedKts));
+  const trueAirspeedKts = Math.round(Math.max(0, trueAirspeedKtsRaw));
+  const fieldElevationFt =
+    phase === 'DESCENT' || phase === 'LANDING' || phase === 'ARRIVED'
+      ? destination.elevationFt
+      : origin.elevationFt;
+  const windComponentKts = computeUpperAirWindComponentKts(
+    origin.iata,
+    destination.iata,
+    phase,
+    phaseProgress,
+    progress,
+    altitudeFt,
+    fieldElevationFt,
+    sampled.position,
+    sampled.headingDeg,
+    aircraft,
+  );
+  const groundSpeedKts = Math.max(0, Math.round(trueAirspeedKts + windComponentKts));
 
   return {
     progress,
@@ -1195,8 +1274,10 @@ export function computeFlightTelemetry(
     position: sampled.position,
     headingDeg: Math.round(sampled.headingDeg * 10) / 10,
     altitudeFt: Math.round(altitudeFt),
-    groundSpeedKts: roundedSpeedKts,
-    groundSpeedKmh: Math.round(roundedSpeedKts * KM_PER_NM),
+    groundSpeedKts,
+    groundSpeedKmh: Math.round(groundSpeedKts * KM_PER_NM),
+    trueAirspeedKts,
+    windComponentKts,
     distanceTotalKm,
     distanceCoveredKm,
     distanceRemainingKm,

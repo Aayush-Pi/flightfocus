@@ -122,6 +122,17 @@ function formatFocusTime(minutes: number): string {
   return `${h}h ${m}m`;
 }
 
+function formatAirframeHours(minutes: number): string {
+  const rounded = Math.max(0, Math.round(minutes));
+  if (rounded < 60) return `${rounded}m`;
+  return `${(rounded / 60).toFixed(1)}h`;
+}
+
+function normalizeAircraftId(id: string): string {
+  const key = id.trim().toLowerCase();
+  return key === 'g650' ? 'g650er' : key;
+}
+
 function formatWeekLabel(weekStart: Date): string {
   return `${weekStart.getDate()} ${MONTH_ABBR[weekStart.getMonth()]}`;
 }
@@ -398,6 +409,39 @@ export function FlightLog({
       .sort((a, b) => b.minutes - a.minutes)
       .slice(0, 6);
   }, [completedSessions]);
+
+  // Pilot Logbook — Hours by Aircraft breakdown (completed flights only)
+  const aircraftBreakdown = useMemo(() => {
+    const grouped = new Map<string, { minutes: number; flights: number }>();
+    let totalMinutes = 0;
+
+    for (const s of completedSessions) {
+      const canonicalId = normalizeAircraftId(s.aircraftId);
+      const mins = Math.max(0, s.actualDurationMin);
+      const prev = grouped.get(canonicalId);
+      if (prev) {
+        prev.minutes += mins;
+        prev.flights += 1;
+      } else {
+        grouped.set(canonicalId, { minutes: mins, flights: 1 });
+      }
+      totalMinutes += mins;
+    }
+
+    return Array.from(grouped.entries())
+      .map(([id, stats]) => {
+        const ac = aircraftMap.get(id);
+        return {
+          id,
+          shortName: ac?.shortName ?? id.toUpperCase(),
+          category: ac?.category ?? 'Fleet',
+          minutes: stats.minutes,
+          flights: stats.flights,
+          pct: totalMinutes > 0 ? (stats.minutes / totalMinutes) * 100 : 0,
+        };
+      })
+      .sort((a, b) => b.minutes - a.minutes || b.flights - a.flights);
+  }, [completedSessions, aircraftMap]);
 
   // Aggregated routes for history map
   const aggregatedRoutes = useMemo(() => {
@@ -843,6 +887,50 @@ export function FlightLog({
         </div>
       </div>
 
+      {/* PILOT LOGBOOK — HOURS BY AIRCRAFT */}
+      <div class="fl-panel fl-aircraft-panel">
+        <div class="fl-panel-head">
+          <span class="label-board">Hours by Aircraft · Pilot Logbook</span>
+          <span class="fl-panel-hint mono">
+            {aircraftBreakdown.length}{' '}
+            {aircraftBreakdown.length === 1 ? 'AIRFRAME' : 'AIRFRAMES'}
+          </span>
+        </div>
+
+        {aircraftBreakdown.length === 0 ? (
+          <div class="fl-empty-inline">Complete a flight to log airframe hours.</div>
+        ) : (
+          <div class="fl-aircraft-list">
+            {aircraftBreakdown.map((item) => (
+              <div key={item.id} class="fl-aircraft-row">
+                <div class="fl-aircraft-row-head">
+                  <div class="fl-aircraft-ident">
+                    <span class="fl-aircraft-name" title={item.shortName}>
+                      {item.shortName}
+                    </span>
+                    <span class="fl-aircraft-cat mono">{item.category}</span>
+                  </div>
+                  <div class="fl-aircraft-stats mono">
+                    <span class="fl-aircraft-flts">
+                      {item.flights} {item.flights === 1 ? 'flt' : 'flts'}
+                    </span>
+                    <span class="fl-aircraft-sep" aria-hidden="true">·</span>
+                    <span class="fl-aircraft-hrs">{formatAirframeHours(item.minutes)}</span>
+                    <span class="fl-aircraft-pct">{Math.round(item.pct)}%</span>
+                  </div>
+                </div>
+                <div class="fl-aircraft-track">
+                  <div
+                    class="fl-aircraft-fill"
+                    style={{ width: `${Math.max(2, item.pct).toFixed(1)}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* ROUTE HISTORY MAP */}
       <div class="fl-panel fl-map-panel">
         <div class="fl-panel-head">
@@ -877,7 +965,7 @@ export function FlightLog({
             {sortedSessions.map((session) => {
               const origin = airportMap.get(session.originIata);
               const dest = airportMap.get(session.destinationIata);
-              const ac = aircraftMap.get(session.aircraftId);
+              const ac = aircraftMap.get(normalizeAircraftId(session.aircraftId));
               const gate =
                 session.gate?.trim().toUpperCase() ||
                 deriveBoardingGate(session.originIata, session.flightNumber);

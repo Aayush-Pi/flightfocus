@@ -341,6 +341,98 @@
   color: var(--text-muted);
 }
 
+/* Pilot Logbook — Hours by Aircraft */
+.fl-aircraft-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.fl-aircraft-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fl-aircraft-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.fl-aircraft-ident {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.fl-aircraft-name {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.fl-aircraft-cat {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--text-muted);
+  background-color: var(--bg-obsidian);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+
+.fl-aircraft-stats {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.fl-aircraft-flts,
+.fl-aircraft-sep,
+.fl-aircraft-pct {
+  color: var(--text-muted);
+}
+
+.fl-aircraft-hrs {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.fl-aircraft-pct {
+  min-width: 30px;
+  text-align: right;
+}
+
+.fl-aircraft-track {
+  height: 4px;
+  background-color: #1C2028;
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+}
+
+.fl-aircraft-fill {
+  height: 100%;
+  background-color: #F5C542;
+}
+
 /* History Map */
 .fl-history-map-frame {
   width: 100%;
@@ -862,5 +954,22 @@
 
   .fl-drawer-grid {
     grid-template-columns: 1fr;
+  }
+
+  .fl-aircraft-row-head {
+    gap: var(--space-2);
+  }
+
+  .fl-aircraft-cat {
+    font-size: 9px;
+    padding: 1px 4px;
+  }
+
+  .fl-aircraft-stats {
+    gap: 4px;
+  }
+
+  .fl-aircraft-pct {
+    min-width: 26px;
   }
 }
