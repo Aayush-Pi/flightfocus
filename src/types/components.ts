@@ -21,6 +21,8 @@ export interface FlightMapProps {
   onMapStyleChange?: (style: MapStyleId) => void;
   compact?: boolean;
   ecoMode?: boolean;
+  showTraffic?: boolean;
+  onToggleTraffic?: (enabled: boolean) => void;
   historyRoutes?: Array<{ origin: Airport; destination: Airport; count?: number }>;
   interactive?: boolean;
   className?: string;
@@ -56,5 +58,8 @@ export interface CabinWindowProps {
   paused?: boolean;
   compact?: boolean;
   ecoMode?: boolean;
+  showTraffic?: boolean;
+  weatherCloudDensity?: number;
+  weatherHazeDensity?: number;
   className?: string;
 }

@@ -21,12 +21,14 @@ import {
   initialBearingDeg,
   kmToNm,
 } from '../engine/flightMath';
+import { getAmbientTrafficSnapshot } from '../engine/npcTraffic';
 import type {
   AircraftMarkerHandle,
   Airport,
   FlightMapProps,
   FlightPhase,
   MapStyleId,
+  NpcFlight,
 } from '../types';
 import { createAircraftMarkerDom } from './aircraftIcons';
 import './FlightMap.css';
@@ -45,6 +47,8 @@ const CAMERA_EASE_DURATION_ECO_MS = 400;
 const CAMERA_DRIFT_FRAC = 0.12; // > 12% viewport width/height drift triggers re-center
 const CAMERA_ZOOM_DELTA_THRESHOLD = 0.35;
 const HUB_VISIBLE_MAX_ZOOM = 6.0;
+const NPC_UPDATE_MS = 4000; // 0.25 Hz cap for ambient traffic DOM markers
+const NPC_UPDATE_ECO_MS = 5000; // 0.20 Hz cap in Eco Mode
 const DEPARTURE_PHASES = new Set<FlightPhase>(['BOARDING', 'TAXI', 'TAKEOFF_CLIMB']);
 const ARRIVAL_PHASES = new Set<FlightPhase>(['DESCENT', 'LANDING']);
 
@@ -479,6 +483,18 @@ function createHubMarkerEl(iata: string, visited = false): HTMLDivElement {
   return root;
 }
 
+function createNpcMarkerEl(flight: NpcFlight): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'ff-npc-marker';
+  button.setAttribute('aria-label', `${flight.callsign} ${flight.originIata} to ${flight.destinationIata}`);
+  button.innerHTML =
+    '<svg class="ff-npc-marker__icon" viewBox="0 0 24 24" aria-hidden="true">' +
+    '<path d="M12 2.5L13.6 9.2L20.5 13.4V15L13.6 12.9V17.8L15.8 19.6V20.9L12 19.7L8.2 20.9V19.6L10.4 17.8V12.9L3.5 15V13.4L10.4 9.2L12 2.5Z"/>' +
+    '</svg>';
+  return button;
+}
+
 function createFallbackAircraftMarkerHandle(): AircraftMarkerHandle {
   const button = document.createElement('button');
   button.type = 'button';
@@ -674,6 +690,8 @@ export function FlightMap({
   onMapStyleChange,
   compact = false,
   ecoMode = true,
+  showTraffic,
+  onToggleTraffic,
   historyRoutes,
   interactive = true,
   className = '',
@@ -691,6 +709,10 @@ export function FlightMap({
   const aircraftIdRef = useRef<string | null>(null);
   const endpointMarkersRef = useRef<Map<string, Marker>>(new Map());
   const hubMarkersRef = useRef<Map<string, Marker>>(new Map());
+  const npcMarkersRef = useRef<Map<string, Marker>>(new Map());
+  const npcFlightsRef = useRef<Map<string, NpcFlight>>(new Map());
+  const npcTimerRef = useRef<number | null>(null);
+  const selectedNpcIdRef = useRef<string | null>(null);
 
   const lastRouteDataMsRef = useRef(0);
   const lastMarkerUpdateMsRef = useRef(0);
@@ -708,8 +730,12 @@ export function FlightMap({
   const [internalStyle, setInternalStyle] = useState<MapStyleId>('dark');
   const activeStyle: MapStyleId = mapStyle ?? internalStyle;
 
+  const [internalShowTraffic, setInternalShowTraffic] = useState(true);
+  const effectiveShowTraffic = showTraffic ?? internalShowTraffic;
+
   const [isFollowing, setIsFollowing] = useState(true);
   const [transponderOpen, setTransponderOpen] = useState(false);
+  const [selectedNpc, setSelectedNpc] = useState<NpcFlight | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(
     () => typeof navigator !== 'undefined' && navigator.onLine === false,
@@ -726,6 +752,7 @@ export function FlightMap({
     mode,
     compact,
     ecoMode,
+    effectiveShowTraffic,
     historyRoutes,
     interactive,
     activeStyle,
@@ -741,11 +768,144 @@ export function FlightMap({
     mode,
     compact,
     ecoMode,
+    effectiveShowTraffic,
     historyRoutes,
     interactive,
     activeStyle,
     isOffline,
   };
+
+  function clearNpcTimer(): void {
+    if (npcTimerRef.current !== null) {
+      window.clearInterval(npcTimerRef.current);
+      npcTimerRef.current = null;
+    }
+  }
+
+  function clearNpcMarkers(): void {
+    for (const marker of npcMarkersRef.current.values()) {
+      marker.remove();
+    }
+    npcMarkersRef.current.clear();
+    npcFlightsRef.current.clear();
+    if (selectedNpcIdRef.current !== null) {
+      selectedNpcIdRef.current = null;
+      setSelectedNpc(null);
+    }
+  }
+
+  function syncNpcTrafficSelectionClasses(): void {
+    const activeId = selectedNpcIdRef.current;
+    for (const [id, marker] of npcMarkersRef.current.entries()) {
+      marker.getElement().classList.toggle('ff-npc-marker--selected', id === activeId);
+    }
+  }
+
+  function updateNpcTrafficMarkers(): void {
+    const map = mapRef.current;
+    const p = propsRef.current;
+    const isHistory = Boolean(p.historyRoutes && p.historyRoutes.length > 0 && !(p.origin && p.destination));
+
+    if (!map || p.compact || isHistory || !p.effectiveShowTraffic) {
+      clearNpcMarkers();
+      return;
+    }
+
+    const excludeRoute =
+      p.origin && p.destination
+        ? { originIata: p.origin.iata, destinationIata: p.destination.iata }
+        : undefined;
+    const flights = getAmbientTrafficSnapshot(Date.now(), excludeRoute);
+    const activeIds = new Set<string>();
+    const nextFlightMap = new Map<string, NpcFlight>();
+
+    for (const flight of flights) {
+      activeIds.add(flight.id);
+      nextFlightMap.set(flight.id, flight);
+
+      const existing = npcMarkersRef.current.get(flight.id);
+      if (existing) {
+        existing.setLngLat([flight.position.lon, flight.position.lat]);
+        existing.setRotation(flight.headingDeg);
+      } else {
+        const el = createNpcMarkerEl(flight);
+        if (flight.id === selectedNpcIdRef.current) {
+          el.classList.add('ff-npc-marker--selected');
+        }
+        el.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (propsRef.current.compact) return;
+          const latest = npcFlightsRef.current.get(flight.id);
+          if (!latest) return;
+          setTransponderOpen(false);
+          if (selectedNpcIdRef.current === flight.id) {
+            selectedNpcIdRef.current = null;
+            setSelectedNpc(null);
+          } else {
+            selectedNpcIdRef.current = flight.id;
+            setSelectedNpc(latest);
+          }
+          syncNpcTrafficSelectionClasses();
+        });
+
+        const marker = new Marker({
+          element: el,
+          anchor: 'center',
+          rotationAlignment: 'map',
+          pitchAlignment: 'map',
+          opacityWhenCovered: '0',
+        })
+          .setLngLat([flight.position.lon, flight.position.lat])
+          .setRotation(flight.headingDeg)
+          .addTo(map);
+
+        npcMarkersRef.current.set(flight.id, marker);
+      }
+    }
+
+    npcFlightsRef.current = nextFlightMap;
+
+    for (const [id, marker] of npcMarkersRef.current.entries()) {
+      if (!activeIds.has(id)) {
+        marker.remove();
+        npcMarkersRef.current.delete(id);
+      }
+    }
+
+    if (selectedNpcIdRef.current !== null) {
+      const updatedSelected = nextFlightMap.get(selectedNpcIdRef.current) ?? null;
+      if (!updatedSelected) {
+        selectedNpcIdRef.current = null;
+      }
+      setSelectedNpc(updatedSelected);
+    }
+  }
+
+  function reconcileNpcTrafficTimer(): void {
+    clearNpcTimer();
+    const map = mapRef.current;
+    const p = propsRef.current;
+    const isHistory = Boolean(p.historyRoutes && p.historyRoutes.length > 0 && !(p.origin && p.destination));
+
+    if (!map || p.compact || isHistory || !p.effectiveShowTraffic) {
+      clearNpcMarkers();
+      return;
+    }
+
+    if (document.hidden) {
+      return;
+    }
+
+    updateNpcTrafficMarkers();
+    const intervalMs = p.ecoMode ? NPC_UPDATE_ECO_MS : NPC_UPDATE_MS;
+    npcTimerRef.current = window.setInterval(() => {
+      if (document.hidden) {
+        clearNpcTimer();
+        return;
+      }
+      updateNpcTrafficMarkers();
+    }, intervalMs);
+  }
 
   function syncHubVisibility(map: MapLibreMap): void {
     const showHubs = !propsRef.current.compact && map.getZoom() < HUB_VISIBLE_MAX_ZOOM;
@@ -930,6 +1090,11 @@ export function FlightMap({
       handle.element.addEventListener('click', (ev) => {
         ev.stopPropagation();
         if (propsRef.current.compact) return;
+        if (selectedNpcIdRef.current !== null) {
+          selectedNpcIdRef.current = null;
+          setSelectedNpc(null);
+          syncNpcTrafficSelectionClasses();
+        }
         setTransponderOpen((prev) => !prev);
       });
       const marker = new Marker({
@@ -1315,8 +1480,10 @@ export function FlightMap({
     const handleVisibility = () => {
       if (!document.hidden) {
         scheduleSceneUpdate(false, true);
+        reconcileNpcTrafficTimer();
       } else {
         clearScheduledTimers();
+        clearNpcTimer();
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
@@ -1333,12 +1500,14 @@ export function FlightMap({
 
     return () => {
       clearScheduledTimers();
+      clearNpcTimer();
       resizeObserver?.disconnect();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       document.removeEventListener('visibilitychange', handleVisibility);
       clearMarkerMap(endpointMarkersRef.current);
       clearMarkerMap(hubMarkersRef.current);
+      clearNpcMarkers();
       removeAircraftMarker();
       map.off('style.load', handleStyleLoad);
       map.off('dragstart', handleUserMove);
@@ -1424,12 +1593,39 @@ export function FlightMap({
     scheduleSceneUpdate(false);
   }, [telemetry, aircraft?.id, compact, airports]);
 
+  const isHistoryMode = Boolean(
+    historyRoutes && historyRoutes.length > 0 && !(origin && destination),
+  );
+
+  // Ambient NPC traffic DOM markers: low-CPU 4s (5s eco) interval, paused when hidden.
+  useEffect(() => {
+    reconcileNpcTrafficTimer();
+    return () => {
+      clearNpcTimer();
+    };
+  }, [compact, ecoMode, effectiveShowTraffic, isHistoryMode, origin?.iata, destination?.iata]);
+
   const handleStyleSelect = (nextStyle: MapStyleId) => {
     if (onMapStyleChange) {
       onMapStyleChange(nextStyle);
     } else {
       setInternalStyle(nextStyle);
     }
+  };
+
+  const handleToggleTraffic = () => {
+    const next = !effectiveShowTraffic;
+    if (onToggleTraffic) {
+      onToggleTraffic(next);
+    } else {
+      setInternalShowTraffic(next);
+    }
+  };
+
+  const handleCloseNpcPopover = () => {
+    selectedNpcIdRef.current = null;
+    setSelectedNpc(null);
+    syncNpcTrafficSelectionClasses();
   };
 
   const handleRecenter = () => {
@@ -1469,6 +1665,22 @@ export function FlightMap({
 
       {!compact && (
         <div class="ff-map__controls">
+          <div class="ff-map__toggle" role="group" aria-label="Ambient air traffic">
+            <button
+              type="button"
+              class={`ff-map__toggle-btn ff-map__tfc-btn ${
+                effectiveShowTraffic ? 'ff-map__toggle-btn--active' : ''
+              }`}
+              aria-pressed={effectiveShowTraffic}
+              aria-label="Toggle ambient air traffic"
+              title={effectiveShowTraffic ? 'Hide ambient traffic' : 'Show ambient traffic'}
+              onClick={handleToggleTraffic}
+            >
+              <span class="ff-map__tfc-label--full">TRAFFIC</span>
+              <span class="ff-map__tfc-label--short">TFC</span>
+            </button>
+          </div>
+
           <div class="ff-map__toggle" role="group" aria-label="Map style">
             {STYLE_OPTIONS.map((opt) => (
               <button
@@ -1509,6 +1721,44 @@ export function FlightMap({
               </button>
             </div>
           )}
+        </div>
+      )}
+
+      {!compact && selectedNpc && !transponderOpen && (
+        <div class="ff-transponder ff-npc-transponder" role="dialog" aria-label="Traffic transponder details">
+          <div class="ff-transponder__header">
+            <div class="ff-transponder__id">
+              <span class="ff-transponder__flight">{selectedNpc.callsign}</span>
+              <span class="ff-transponder__aircraft">{selectedNpc.aircraftType}</span>
+            </div>
+            <button
+              type="button"
+              class="ff-transponder__close"
+              aria-label="Close traffic transponder"
+              onClick={handleCloseNpcPopover}
+            >
+              ×
+            </button>
+          </div>
+          <div class="ff-npc-transponder__grid">
+            <div class="ff-transponder__cell">
+              <span class="ff-transponder__label">ROUTE</span>
+              <span class="ff-transponder__value">
+                {selectedNpc.originIata} → {selectedNpc.destinationIata}
+              </span>
+            </div>
+            <div class="ff-transponder__cell">
+              <span class="ff-transponder__label">FL</span>
+              <span class="ff-transponder__value">{selectedNpc.flightLevel}</span>
+            </div>
+            <div class="ff-transponder__cell">
+              <span class="ff-transponder__label">GS</span>
+              <span class="ff-transponder__value">
+                {selectedNpc.groundSpeedKts.toLocaleString('en-US')}{' '}
+                <span class="ff-transponder__sub">KTS</span>
+              </span>
+            </div>
+          </div>
         </div>
       )}
 

@@ -65,6 +65,37 @@ export interface HistoryRoutesGeoJson {
   };
 }
 
+export interface NpcFlight {
+  id: string;
+  callsign: string;
+  aircraftType: string;
+  originIata: string;
+  destinationIata: string;
+  position: GeoPoint;
+  headingDeg: number;
+  altitudeFt: number;
+  flightLevel: string;
+  groundSpeedKts: number;
+}
+
+export interface MetarReport {
+  icao: string;
+  iata: string;
+  raw: string;
+  condition: 'VFR' | 'MVFR' | 'IFR';
+  windSummary: string;
+  cloudDensity: number;
+  hazeDensity: number;
+  tempC: number;
+}
+
+export interface AtcCallout {
+  station: string;
+  frequency: string;
+  message: string;
+  fullLine: string;
+}
+
 export interface FlightTelemetry {
   progress: number;
   phase: FlightPhase;
@@ -74,6 +105,8 @@ export interface FlightTelemetry {
   altitudeFt: number;
   groundSpeedKts: number;
   groundSpeedKmh: number;
+  trueAirspeedKts: number;
+  windComponentKts: number;
   distanceTotalKm: number;
   distanceCoveredKm: number;
   distanceRemainingKm: number;

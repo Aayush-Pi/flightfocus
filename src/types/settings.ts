@@ -17,6 +17,7 @@ export interface UserSettings {
   windowShadeLevel: number;
   distanceUnit: 'km' | 'nm';
   ecoMode: boolean;
+  showTraffic: boolean;
   customIntentTags: string[];
 }
 
@@ -35,5 +36,6 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   windowShadeLevel: 0.15,
   distanceUnit: 'km',
   ecoMode: true,
+  showTraffic: true,
   customIntentTags: [],
 };
