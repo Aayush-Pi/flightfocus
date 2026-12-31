@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { routeAirwayPath } from '../engine/airwayRouter';
 import { getFleetRegistration } from '../engine/registration';
 import type {
   Aircraft,
@@ -42,7 +43,39 @@ const QUICK_PRESETS = [25, 45, 60, 90] as const;
 const REGION_FILTERS: ReadonlyArray<'ALL' | AirportRegion> = ['ALL', 'IN', 'EU', 'US', 'GLOBAL'];
 const BASE_INTENT_TAGS = ['Coding', 'Study', 'Reading', 'Deep Work', 'Writing'] as const;
 const GATE_CONCOURSES = ['A', 'B', 'C', 'D', 'E', 'G'] as const;
-const BOARDING_ANIM_MS = 380;
+const TEAR_THRESHOLD = 0.78;
+const STAMP_DELAY_MS = 100;
+const TAKEOFF_DELAY_MS = 700; // 100ms stamp delay + 180ms stamp + 420ms hold
+const REDUCED_MOTION_DELAY_MS = 220;
+
+function formatBoardedClock(date = new Date()): string {
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function triggerBoardingHaptic(): void {
+  try {
+    const cap = (
+      window as unknown as {
+        Capacitor?: {
+          Plugins?: {
+            Haptics?: { impact?: (opts: { style: string }) => Promise<void> | void };
+          };
+        };
+      }
+    ).Capacitor;
+    if (cap?.Plugins?.Haptics?.impact) {
+      void Promise.resolve(cap.Plugins.Haptics.impact({ style: 'MEDIUM' })).catch(() => {});
+      return;
+    }
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(18);
+    }
+  } catch {
+    // Web / Linux fallback — ignore haptic errors
+  }
+}
 
 function snapDuration(min: number): number {
   const clamped = Math.max(MIN_DURATION, Math.min(MAX_DURATION, min));
@@ -426,9 +459,35 @@ export function BookFlight({
   );
   const [durationDraft, setDurationDraft] = useState('');
 
-  // Boarding stamp interaction state
-  const [isBoarding, setIsBoarding] = useState(false);
-  const detachTimerRef = useRef<number | null>(null);
+  // Two-step pre-flight flow: 'setup' (Step 1) -> 'pass' (Step 2)
+  const [step, setStep] = useState<'setup' | 'pass'>('setup');
+
+  // Swipe-to-tear, rip & BOARDED stamp state (Step 2)
+  const [tearProgress, setTearProgress] = useState(0); // 0..1
+  const [isDraggingTear, setIsDraggingTear] = useState(false);
+  const [isTearingLocked, setIsTearingLocked] = useState(false);
+  const [isRipped, setIsRipped] = useState(false);
+  const [stampVisible, setStampVisible] = useState(false);
+  const [boardedClock, setBoardedClock] = useState('');
+  const [tearTrackTravelPx, setTearTrackTravelPx] = useState(280);
+
+  const tearTrackRef = useRef<HTMLDivElement>(null);
+  const tearDragRef = useRef<{
+    pointerId: number | null;
+    startX: number;
+    travelPx: number;
+    moved: number;
+    progress: number;
+  }>({
+    pointerId: null,
+    startX: 0,
+    travelPx: 280,
+    moved: 0,
+    progress: 0,
+  });
+  const lastTapMsRef = useRef(0);
+  const stampTimerRef = useRef<number | null>(null);
+  const takeoffTimerRef = useRef<number | null>(null);
 
   // Scrubber & trigger refs
   const scrubberRef = useRef<HTMLDivElement>(null);
@@ -437,11 +496,31 @@ export function BookFlight({
 
   useEffect(() => {
     return () => {
-      if (detachTimerRef.current !== null) {
-        window.clearTimeout(detachTimerRef.current);
-      }
+      if (stampTimerRef.current !== null) window.clearTimeout(stampTimerRef.current);
+      if (takeoffTimerRef.current !== null) window.clearTimeout(takeoffTimerRef.current);
     };
   }, []);
+
+  // Measure swipe track width cleanly when Step 2 is visible
+  useEffect(() => {
+    if (step !== 'pass') return;
+    const el = tearTrackRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = el.clientWidth;
+      if (w > 0) {
+        setTearTrackTravelPx(Math.max(80, w - 58));
+      }
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [step]);
 
   // Close seat map popover on Escape
   useEffect(() => {
@@ -539,6 +618,11 @@ export function BookFlight({
     if (!aircraft || !origin) return '';
     return getFleetRegistration(aircraft.id, origin.country);
   }, [aircraft, origin]);
+
+  const primaryAirway = useMemo(() => {
+    if (!origin || !destination || origin.iata === destination.iata) return null;
+    return routeAirwayPath(origin, destination).primaryAirway;
+  }, [origin, destination]);
 
   const gate = useMemo(() => {
     if (gateOverride) return gateOverride;
@@ -728,9 +812,31 @@ export function BookFlight({
     setDurationDraft('');
   };
 
-  const triggerDepart = () => {
-    if (!canDepart || isBoarding || !origin || !destination || !aircraft) return;
-    setIsBoarding(true);
+  const handleOpenBoardingPass = () => {
+    if (!canDepart) return;
+    setTearProgress(0);
+    setIsDraggingTear(false);
+    setIsTearingLocked(false);
+    setIsRipped(false);
+    setStampVisible(false);
+    setStep('pass');
+  };
+
+  const handleBackToSetup = () => {
+    if (isTearingLocked) return;
+    setTearProgress(0);
+    setIsDraggingTear(false);
+    setStep('setup');
+  };
+
+  const completeBoardingTear = () => {
+    if (!canDepart || isTearingLocked || !origin || !destination || !aircraft) return;
+    setIsTearingLocked(true);
+    setIsDraggingTear(false);
+    setTearProgress(1);
+    setIsRipped(true);
+    setBoardedClock(formatBoardedClock());
+    triggerBoardingHaptic();
 
     const plan: FlightPlan = {
       originIata: origin.iata,
@@ -750,13 +856,103 @@ export function BookFlight({
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     if (reducedMotion) {
-      onStartFlight(plan);
+      setStampVisible(true);
+      takeoffTimerRef.current = window.setTimeout(() => {
+        onStartFlight(plan);
+      }, REDUCED_MOTION_DELAY_MS);
       return;
     }
 
-    detachTimerRef.current = window.setTimeout(() => {
+    stampTimerRef.current = window.setTimeout(() => {
+      setStampVisible(true);
+    }, STAMP_DELAY_MS);
+
+    takeoffTimerRef.current = window.setTimeout(() => {
       onStartFlight(plan);
-    }, BOARDING_ANIM_MS);
+    }, TAKEOFF_DELAY_MS);
+  };
+
+  const handleTearPointerDown = (e: PointerEvent) => {
+    if (!canDepart || isTearingLocked || e.button > 0) return;
+    const trackEl = e.currentTarget as HTMLDivElement;
+    const rect = trackEl.getBoundingClientRect();
+    const travelPx = Math.max(80, rect.width - 58);
+    setTearTrackTravelPx(travelPx);
+    tearDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      travelPx,
+      moved: 0,
+      progress: 0,
+    };
+    setIsDraggingTear(true);
+    trackEl.setPointerCapture(e.pointerId);
+  };
+
+  const handleTearPointerMove = (e: PointerEvent) => {
+    if (!isDraggingTear || isTearingLocked) return;
+    const drag = tearDragRef.current;
+    if (drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    drag.moved = Math.max(drag.moved, Math.abs(dx));
+    const progress = Math.max(0, Math.min(1, dx / drag.travelPx));
+    drag.progress = progress;
+    setTearProgress(progress);
+
+    // Auto-snap completion once swiped across the full seam
+    if (progress >= 0.96) {
+      const trackEl = e.currentTarget as HTMLDivElement;
+      if (trackEl.hasPointerCapture(e.pointerId)) {
+        trackEl.releasePointerCapture(e.pointerId);
+      }
+      drag.pointerId = null;
+      completeBoardingTear();
+    }
+  };
+
+  const handleTearPointerUp = (e: PointerEvent) => {
+    const drag = tearDragRef.current;
+    if (!isDraggingTear || drag.pointerId !== e.pointerId) return;
+    const trackEl = e.currentTarget as HTMLDivElement;
+    if (trackEl.hasPointerCapture(e.pointerId)) {
+      trackEl.releasePointerCapture(e.pointerId);
+    }
+    drag.pointerId = null;
+    setIsDraggingTear(false);
+
+    if (isTearingLocked) return;
+
+    if (drag.progress >= TEAR_THRESHOLD) {
+      completeBoardingTear();
+      return;
+    }
+
+    // Optional double-tap fallback on the tear handle/track
+    if (drag.moved < 10) {
+      const now = Date.now();
+      if (now - lastTapMsRef.current < 360) {
+        lastTapMsRef.current = 0;
+        completeBoardingTear();
+        return;
+      }
+      lastTapMsRef.current = now;
+    }
+
+    setTearProgress(0);
+  };
+
+  const handleTearPointerCancel = (e: PointerEvent) => {
+    const drag = tearDragRef.current;
+    if (!isDraggingTear || drag.pointerId !== e.pointerId) return;
+    const trackEl = e.currentTarget as HTMLDivElement;
+    if (trackEl.hasPointerCapture(e.pointerId)) {
+      trackEl.releasePointerCapture(e.pointerId);
+    }
+    drag.pointerId = null;
+    setIsDraggingTear(false);
+    if (!isTearingLocked) {
+      setTearProgress(0);
+    }
   };
 
   const isPresetActive = QUICK_PRESETS.includes(durationMin as (typeof QUICK_PRESETS)[number]);
@@ -786,536 +982,687 @@ export function BookFlight({
     return rows;
   }, [aircraft?.typicalRows, seatWindowStart]);
 
+  const knobTranslatePx = tearProgress * tearTrackTravelPx;
+  const stubDragStyle = isRipped
+    ? undefined
+    : tearProgress > 0
+      ? {
+          transform: `translate3d(0px, ${(tearProgress * 3.5).toFixed(2)}px, 0) rotate(${(tearProgress * 1.4).toFixed(2)}deg)`,
+        }
+      : undefined;
+
   return (
     <section class="bf-root" aria-label="Book a focus flight">
-      <div class={`bf-pass-shell ${isBoarding ? 'is-boarding' : ''}`}>
-        {/* TOP STRIP: BOARDING PASS HEADER + OVERSIZED IATA ROUTE HERO */}
-        <div class="bf-pass-section bf-pass-top">
-          <div class="bf-pass-eyebrow">
-            <div class="bf-eyebrow-left">
-              <span class="bf-pass-badge mono">BOARDING PASS</span>
-              <span class="bf-eyebrow-sep" aria-hidden="true">·</span>
-              <span class="bf-eyebrow-flight mono">{flightNumber}</span>
-              <span class="bf-eyebrow-sep" aria-hidden="true">·</span>
-              <span class="bf-eyebrow-date mono">{formatDateBoard()}</span>
+      {step === 'setup' ? (
+        <div key="step-setup" class="bf-pass-shell bf-step-enter">
+          {/* STEP 1 — FLIGHT SETUP CARD */}
+          <div class="bf-pass-section bf-pass-top">
+            <div class="bf-pass-eyebrow">
+              <div class="bf-eyebrow-left">
+                <span class="bf-pass-badge mono">FLIGHT SETUP</span>
+                <span class="bf-eyebrow-sep" aria-hidden="true">·</span>
+                <span class="bf-eyebrow-flight mono">{flightNumber}</span>
+                <span class="bf-eyebrow-sep" aria-hidden="true">·</span>
+                <span class="bf-eyebrow-date mono">{formatDateBoard()}</span>
+              </div>
+
+              <div class="bf-eyebrow-right">
+                <div class="bf-gate-inline">
+                  <span class="bf-gate-k mono">GATE</span>
+                  {editingGate ? (
+                    <form
+                      class="bf-gate-form"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleSaveGate();
+                      }}
+                    >
+                      <input
+                        type="text"
+                        class="bf-gate-input mono"
+                        value={gateDraft}
+                        maxLength={4}
+                        autoFocus
+                        aria-label="Custom boarding gate"
+                        onInput={(e) =>
+                          setGateDraft(
+                            sanitizeGateInput((e.currentTarget as HTMLInputElement).value),
+                          )
+                        }
+                        onBlur={handleSaveGate}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            gateCancelRef.current = true;
+                            setEditingGate(false);
+                            setGateDraft('');
+                          }
+                        }}
+                      />
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      class="bf-gate-btn mono"
+                      title="Click to edit boarding gate"
+                      onClick={() => {
+                        setGateDraft(gate);
+                        gateCancelRef.current = false;
+                        setEditingGate(true);
+                      }}
+                    >
+                      {gate}
+                    </button>
+                  )}
+                  {!editingGate && (
+                    <button
+                      type="button"
+                      class="bf-gate-reroll"
+                      title="Assign another departure gate"
+                      aria-label="Re-roll departure gate"
+                      onClick={handleRerollGate}
+                    >
+                      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path
+                          d="M13 8a5 5 0 1 1-1.35-3.42M13 3v2.5h-2.5"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  class="bf-random-pill mono"
+                  title="Pick a random route"
+                  onClick={handleRandomRoute}
+                >
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path
+                      d="M2.5 4.5H5.5L10.5 11.5H13.5M11.5 9.5L13.5 11.5L11.5 13.5M2.5 11.5H5.5L7.1 9.2M10.5 4.5H13.5M11.5 2.5L13.5 4.5L11.5 6.5"
+                      stroke="currentColor"
+                      strokeWidth="1.35"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  <span>Random</span>
+                </button>
+              </div>
             </div>
 
-            <div class="bf-eyebrow-right">
-              <div class="bf-gate-inline">
-                <span class="bf-gate-k mono">GATE</span>
-                {editingGate ? (
+            <div class="bf-hero-route">
+              <button
+                type="button"
+                class="bf-hero-endpoint"
+                aria-haspopup="dialog"
+                aria-expanded={activeAirportPicker === 'origin'}
+                aria-label={`Origin airport ${origin?.iata ?? ''} ${origin?.city ?? ''}. Tap to change.`}
+                onClick={() => setActiveAirportPicker('origin')}
+              >
+                <span class="bf-hero-role mono">FROM</span>
+                <span class="bf-hero-iata mono">{origin?.iata ?? '---'}</span>
+                <span class="bf-hero-city">{origin?.city ?? 'Select origin'}</span>
+                <span class="bf-hero-rwy mono">
+                  {origin ? `${origin.icao} · RWY ${origin.runway.designator}` : '--'}
+                </span>
+              </button>
+
+              <div class="bf-hero-center">
+                <span class="bf-hero-line" aria-hidden="true" />
+                <button
+                  type="button"
+                  class="bf-hero-swap"
+                  title="Swap origin and destination"
+                  aria-label="Swap origin and destination"
+                  onClick={handleSwapRoute}
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z" />
+                  </svg>
+                </button>
+                <span class="bf-hero-line" aria-hidden="true" />
+              </div>
+
+              <button
+                type="button"
+                class="bf-hero-endpoint is-right"
+                aria-haspopup="dialog"
+                aria-expanded={activeAirportPicker === 'destination'}
+                aria-label={`Destination airport ${destination?.iata ?? ''} ${destination?.city ?? ''}. Tap to change.`}
+                onClick={() => setActiveAirportPicker('destination')}
+              >
+                <span class="bf-hero-role mono">TO</span>
+                <span class="bf-hero-iata mono">{destination?.iata ?? '---'}</span>
+                <span class="bf-hero-city">{destination?.city ?? 'Select destination'}</span>
+                <span class="bf-hero-rwy mono">
+                  {destination ? `${destination.icao} · RWY ${destination.runway.designator}` : '--'}
+                </span>
+              </button>
+            </div>
+
+            <div class="bf-hero-meta">
+              <div class="bf-route-stats">
+                <span class="bf-stat-item mono">
+                  {formatDistance(
+                    routeStats.distanceKm,
+                    routeStats.distanceNm,
+                    settings.distanceUnit,
+                  )}
+                </span>
+                <span class="bf-stat-sep" aria-hidden="true">·</span>
+                <span class="bf-stat-item mono">
+                  {formatDurationHuman(routeStats.realDurationMin)}
+                </span>
+                <span class={`bf-pace-pill mono ${pace.isReal ? 'is-real' : 'is-scaled'}`}>
+                  {pace.label}
+                </span>
+              </div>
+
+              {recommendations.length > 0 && (
+                <div class="bf-rec-strip" role="group" aria-label="Suggested routes">
+                  {recommendations.slice(0, 3).map((rec) => {
+                    const isSelected =
+                      rec.origin.iata === origin?.iata &&
+                      rec.destination.iata === destination?.iata;
+                    return (
+                      <button
+                        key={`${rec.origin.iata}-${rec.destination.iata}`}
+                        type="button"
+                        title={`${rec.origin.city} to ${rec.destination.city} · ${formatDistance(
+                          rec.distanceKm,
+                          rec.distanceNm,
+                          settings.distanceUnit,
+                        )}`}
+                        class={`bf-rec-chip mono ${isSelected ? 'is-active' : ''}`}
+                        onClick={() => {
+                          setOriginIata(rec.origin.iata);
+                          setDestinationIata(rec.destination.iata);
+                        }}
+                      >
+                        <span>{rec.destination.iata}</span>
+                        <span class="bf-rec-dur">{formatDurationCompact(rec.realDurationMin)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* PERFORATED DASHED HAIRLINE */}
+          <div class="bf-perf-seam" aria-hidden="true">
+            <span class="bf-perf-notch is-left" />
+            <span class="bf-perf-dash" />
+            <span class="bf-perf-notch is-right" />
+          </div>
+
+          {/* MIDDLE SECTION: DURATION PILLS + AIRCRAFT/REG + SEAT + INTENT */}
+          <div class="bf-pass-section bf-pass-middle bf-setup-lower">
+            {/* Duration Row */}
+            <div class="bf-group">
+              <div class="bf-group-head">
+                <span class="label-board">Flight Duration</span>
+                <span class="bf-duration-summary mono">
+                  {durationMin}m
+                  {durationMin >= 60 ? ` · ${formatDurationHuman(durationMin)}` : ''}
+                </span>
+              </div>
+
+              <div class="bf-duration-pills" role="group" aria-label="Flight duration presets">
+                {QUICK_PRESETS.map((preset) => {
+                  const active = durationMin === preset && !customDurationOpen;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      class={`bf-pill mono ${active ? 'is-active' : ''}`}
+                      aria-pressed={active}
+                      onClick={() => handleSelectDurationPreset(preset)}
+                    >
+                      {preset}m
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  class={`bf-pill bf-pill-custom mono ${
+                    customDurationOpen || !isPresetActive ? 'is-active' : ''
+                  }`}
+                  aria-expanded={customDurationOpen}
+                  onClick={() => setCustomDurationOpen((open) => !open)}
+                >
+                  {!isPresetActive ? `${durationMin}m · Custom` : 'Custom'}
+                </button>
+              </div>
+
+              {customDurationOpen && (
+                <div class="bf-custom-duration-drawer">
+                  <div
+                    ref={scrubberRef}
+                    class="bf-scrubber"
+                    role="slider"
+                    tabIndex={0}
+                    aria-label="Custom flight duration in minutes"
+                    aria-valuemin={MIN_DURATION}
+                    aria-valuemax={MAX_DURATION}
+                    aria-valuenow={durationMin}
+                    aria-valuetext={`${durationMin} minutes`}
+                    onPointerDown={handleScrubberPointerDown}
+                    onPointerMove={handleScrubberPointerMove}
+                    onPointerUp={handleScrubberPointerUp}
+                    onPointerCancel={handleScrubberPointerUp}
+                    onKeyDown={handleScrubberKeyDown}
+                  >
+                    <div class="bf-scrubber-rail">
+                      <div
+                        class="bf-scrubber-fill"
+                        style={{ width: `${(scrubberRatio * 100).toFixed(3)}%` }}
+                      />
+                    </div>
+
+                    <div class="bf-ticks" aria-hidden="true">
+                      {ticks.map((tick) => {
+                        const pct =
+                          ((tick.value - MIN_DURATION) / (MAX_DURATION - MIN_DURATION)) * 100;
+                        return (
+                          <div
+                            key={tick.value}
+                            class={`bf-tick is-${tick.kind}`}
+                            style={{ left: `${pct.toFixed(3)}%` }}
+                          >
+                            <span class="bf-tick-line" />
+                            {tick.kind === 'major' && (
+                              <span class="bf-tick-label mono">{tick.value}</span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div
+                      class="bf-scrubber-needle"
+                      style={{ left: `${(scrubberRatio * 100).toFixed(3)}%` }}
+                      aria-hidden="true"
+                    >
+                      <span class="bf-needle-cap" />
+                      <span class="bf-needle-stem" />
+                    </div>
+                  </div>
+
                   <form
-                    class="bf-gate-form"
+                    class="bf-exact-min-form"
                     onSubmit={(e) => {
                       e.preventDefault();
-                      handleSaveGate();
+                      handleSaveDuration();
+                    }}
+                  >
+                    <label class="label-board bf-exact-label" htmlFor="bf-exact-min">
+                      Exact (5–180m)
+                    </label>
+                    <input
+                      id="bf-exact-min"
+                      type="text"
+                      inputMode="numeric"
+                      class="bf-exact-input mono"
+                      placeholder={String(durationMin)}
+                      maxLength={3}
+                      value={durationDraft}
+                      onInput={(e) =>
+                        setDurationDraft(
+                          (e.currentTarget as HTMLInputElement).value.replace(/[^0-9]/g, ''),
+                        )
+                      }
+                      onBlur={handleSaveDuration}
+                    />
+                    <button type="submit" class="bf-exact-apply mono">
+                      Set
+                    </button>
+                  </form>
+                </div>
+              )}
+            </div>
+
+            {/* Aircraft + Seat Tile Row */}
+            <div class="bf-row-aircraft-seat">
+              <div class="bf-group">
+                <div class="bf-group-head">
+                  <span class="label-board">Aircraft &amp; Tail</span>
+                  <span class="bf-group-hint mono">{aircraftList.length} Fleet</span>
+                </div>
+                <AircraftSelector
+                  aircraftList={aircraftList}
+                  selectedId={aircraft?.id ?? aircraftList[0]?.id ?? ''}
+                  registration={registration}
+                  onSelect={(selected) => handleSelectAircraft(selected.id)}
+                />
+              </div>
+
+              <div class="bf-group">
+                <div class="bf-group-head">
+                  <span class="label-board">Seat</span>
+                  <div class="bf-seat-quick" role="group" aria-label="Quick seat position toggle">
+                    <button
+                      type="button"
+                      class={`bf-quick-pos mono ${seatPosition === 'WINDOW' ? 'is-active' : ''}`}
+                      title="Select window seat"
+                      onClick={handleQuickWindow}
+                    >
+                      W
+                    </button>
+                    {aisleCols.length > 0 && (
+                      <button
+                        type="button"
+                        class={`bf-quick-pos mono ${seatPosition === 'AISLE' ? 'is-active' : ''}`}
+                        title="Select aisle seat"
+                        onClick={handleQuickAisle}
+                      >
+                        A
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  ref={seatTriggerRef}
+                  type="button"
+                  class={`bf-seat-trigger ${seatMapOpen ? 'is-open' : ''}`}
+                  aria-haspopup="dialog"
+                  aria-expanded={seatMapOpen}
+                  aria-label={`Selected seat ${seat} ${seatPosition}. Click to open cabin seat map.`}
+                  onClick={() => setSeatMapOpen(true)}
+                >
+                  <div class="bf-seat-trigger-left">
+                    <span class="bf-seat-code mono">{seat}</span>
+                    <span class="bf-seat-pos mono">{seatPosition}</span>
+                  </div>
+                  <svg
+                    class="bf-chevron"
+                    width="14"
+                    height="14"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M4 6L8 10L12 6"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            {/* Focus Intent Pills */}
+            <div class="bf-group">
+              <div class="bf-group-head">
+                <span class="label-board">Focus Intent</span>
+              </div>
+
+              <div class="bf-intent-list" role="radiogroup" aria-label="Focus intent">
+                {allIntentTags.map((tag) => {
+                  const isCustom = !BASE_INTENT_TAGS.some((base) => base === tag);
+                  const active = intentTag === tag;
+                  return (
+                    <div key={tag} class={`bf-intent-chip-wrap ${active ? 'is-active' : ''}`}>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        class={`bf-intent-chip ${active ? 'is-active' : ''}`}
+                        onClick={() => setIntentTag(tag)}
+                      >
+                        {tag}
+                      </button>
+                      {isCustom && (
+                        <button
+                          type="button"
+                          class="bf-intent-remove mono"
+                          aria-label={`Remove ${tag} tag`}
+                          onClick={() => handleRemoveCustomTag(tag)}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {addingTag ? (
+                  <form
+                    class="bf-tag-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleAddCustomTag();
                     }}
                   >
                     <input
                       type="text"
-                      class="bf-gate-input mono"
-                      value={gateDraft}
-                      maxLength={4}
+                      class="bf-tag-input"
+                      placeholder="Custom tag..."
+                      maxLength={20}
+                      value={newTagDraft}
                       autoFocus
-                      aria-label="Custom boarding gate"
-                      onInput={(e) =>
-                        setGateDraft(
-                          sanitizeGateInput((e.currentTarget as HTMLInputElement).value),
-                        )
-                      }
-                      onBlur={handleSaveGate}
+                      onInput={(e) => setNewTagDraft((e.currentTarget as HTMLInputElement).value)}
                       onKeyDown={(e) => {
                         if (e.key === 'Escape') {
-                          gateCancelRef.current = true;
-                          setEditingGate(false);
-                          setGateDraft('');
+                          setAddingTag(false);
+                          setNewTagDraft('');
                         }
                       }}
                     />
+                    <button type="submit" class="bf-tag-confirm mono">
+                      Add
+                    </button>
                   </form>
                 ) : (
                   <button
                     type="button"
-                    class="bf-gate-btn mono"
-                    title="Click to edit boarding gate"
-                    onClick={() => {
-                      setGateDraft(gate);
-                      gateCancelRef.current = false;
-                      setEditingGate(true);
-                    }}
+                    class="bf-intent-add mono"
+                    onClick={() => setAddingTag(true)}
                   >
-                    {gate}
+                    + Custom
                   </button>
                 )}
-                {!editingGate && (
-                  <button
-                    type="button"
-                    class="bf-gate-reroll"
-                    title="Assign another departure gate"
-                    aria-label="Re-roll departure gate"
-                    onClick={handleRerollGate}
-                  >
-                    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                      <path
-                        d="M13 8a5 5 0 1 1-1.35-3.42M13 3v2.5h-2.5"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                      />
+              </div>
+            </div>
+
+            {/* Step 1 Primary CTA -> Step 2 Boarding Pass */}
+            <button
+              type="button"
+              class="bf-board-cta mono"
+              disabled={!canDepart}
+              onClick={handleOpenBoardingPass}
+            >
+              {!canDepart ? 'SELECT DISTINCT AIRPORTS' : 'NEXT · BOARDING PASS →'}
+            </button>
+          </div>
+        </div>
+      ) : (
+        /* STEP 2 — TACTILE BOARDING PASS WITH SWIPE-TO-TEAR RIP & BOARDED STAMP */
+        <div key="step-pass" class="bf-bp-stage bf-step-enter">
+          <div class="bf-bp-topbar">
+            <button
+              type="button"
+              class="bf-back-btn mono"
+              disabled={isTearingLocked}
+              onClick={handleBackToSetup}
+            >
+              ← Edit Flight
+            </button>
+            <span class="bf-bp-step-tag mono">{flightNumber} · {intentTag}</span>
+          </div>
+
+          <div class={`bf-bp-card ${isRipped ? 'is-ripped' : ''}`}>
+            {/* UPPER PASS */}
+            <div class="bf-bp-upper">
+              <div class="bf-bp-head">
+                <span class="bf-pass-badge mono">BOARDING PASS</span>
+                <span class="bf-bp-airframe mono">
+                  {aircraft?.shortName ?? '--'}
+                  {registration ? ` · ${registration}` : ''}
+                </span>
+              </div>
+
+              <div class="bf-bp-route">
+                <div class="bf-bp-stop">
+                  <span class="bf-bp-iata mono">{origin?.iata ?? '---'}</span>
+                  <span class="bf-bp-city">{origin?.city ?? '--'}</span>
+                </div>
+
+                <div class="bf-bp-center">
+                  <div class="bf-bp-center-line">
+                    <span class="bf-hero-line" aria-hidden="true" />
+                    <svg
+                      class="bf-bp-plane"
+                      width="18"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z" />
                     </svg>
-                  </button>
-                )}
+                    <span class="bf-hero-line" aria-hidden="true" />
+                  </div>
+                  <span class="bf-bp-dur-pill mono">
+                    {formatDurationHuman(durationMin)}
+                  </span>
+                </div>
+
+                <div class="bf-bp-stop is-right">
+                  <span class="bf-bp-iata mono">{destination?.iata ?? '---'}</span>
+                  <span class="bf-bp-city">{destination?.city ?? '--'}</span>
+                </div>
               </div>
 
-              <button
-                type="button"
-                class="bf-random-pill mono"
-                title="Pick a random route"
-                onClick={handleRandomRoute}
-              >
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path
-                    d="M2.5 4.5H5.5L10.5 11.5H13.5M11.5 9.5L13.5 11.5L11.5 13.5M2.5 11.5H5.5L7.1 9.2M10.5 4.5H13.5M11.5 2.5L13.5 4.5L11.5 6.5"
-                    stroke="currentColor"
-                    strokeWidth="1.35"
-                    strokeLinecap="round"
-                  />
-                </svg>
-                <span>Random</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="bf-hero-route">
-            <button
-              type="button"
-              class="bf-hero-endpoint"
-              aria-haspopup="dialog"
-              aria-expanded={activeAirportPicker === 'origin'}
-              aria-label={`Origin airport ${origin?.iata ?? ''} ${origin?.city ?? ''}. Tap to change.`}
-              onClick={() => setActiveAirportPicker('origin')}
-            >
-              <span class="bf-hero-role mono">FROM</span>
-              <span class="bf-hero-iata mono">{origin?.iata ?? '---'}</span>
-              <span class="bf-hero-city">{origin?.city ?? 'Select origin'}</span>
-              <span class="bf-hero-rwy mono">
-                {origin ? `${origin.icao} · RWY ${origin.runway.designator}` : '--'}
-              </span>
-            </button>
-
-            <div class="bf-hero-center">
-              <span class="bf-hero-line" aria-hidden="true" />
-              <button
-                type="button"
-                class="bf-hero-swap"
-                title="Swap origin and destination"
-                aria-label="Swap origin and destination"
-                onClick={handleSwapRoute}
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z" />
-                </svg>
-              </button>
-              <span class="bf-hero-line" aria-hidden="true" />
-            </div>
-
-            <button
-              type="button"
-              class="bf-hero-endpoint is-right"
-              aria-haspopup="dialog"
-              aria-expanded={activeAirportPicker === 'destination'}
-              aria-label={`Destination airport ${destination?.iata ?? ''} ${destination?.city ?? ''}. Tap to change.`}
-              onClick={() => setActiveAirportPicker('destination')}
-            >
-              <span class="bf-hero-role mono">TO</span>
-              <span class="bf-hero-iata mono">{destination?.iata ?? '---'}</span>
-              <span class="bf-hero-city">{destination?.city ?? 'Select destination'}</span>
-              <span class="bf-hero-rwy mono">
-                {destination ? `${destination.icao} · RWY ${destination.runway.designator}` : '--'}
-              </span>
-            </button>
-          </div>
-
-          <div class="bf-hero-meta">
-            <div class="bf-route-stats">
-              <span class="bf-stat-item mono">
-                {formatDistance(
-                  routeStats.distanceKm,
-                  routeStats.distanceNm,
-                  settings.distanceUnit,
-                )}
-              </span>
-              <span class="bf-stat-sep" aria-hidden="true">·</span>
-              <span class="bf-stat-item mono">
-                {formatDurationHuman(routeStats.realDurationMin)}
-              </span>
-              <span class={`bf-pace-pill mono ${pace.isReal ? 'is-real' : 'is-scaled'}`}>
-                {pace.label}
-              </span>
-            </div>
-
-            {recommendations.length > 0 && (
-              <div class="bf-rec-strip" role="group" aria-label="Suggested routes">
-                {recommendations.slice(0, 3).map((rec) => {
-                  const isSelected =
-                    rec.origin.iata === origin?.iata &&
-                    rec.destination.iata === destination?.iata;
-                  return (
-                    <button
-                      key={`${rec.origin.iata}-${rec.destination.iata}`}
-                      type="button"
-                      title={`${rec.origin.city} to ${rec.destination.city} · ${formatDistance(
-                        rec.distanceKm,
-                        rec.distanceNm,
-                        settings.distanceUnit,
-                      )}`}
-                      class={`bf-rec-chip mono ${isSelected ? 'is-active' : ''}`}
-                      onClick={() => {
-                        setOriginIata(rec.origin.iata);
-                        setDestinationIata(rec.destination.iata);
-                      }}
-                    >
-                      <span>{rec.destination.iata}</span>
-                      <span class="bf-rec-dur">{formatDurationCompact(rec.realDurationMin)}</span>
-                    </button>
-                  );
-                })}
+              {/* Clean 2-Row Metadata Grid */}
+              <div class="bf-bp-meta-grid">
+                <div class="bf-bp-meta-cell">
+                  <span class="label-board">Gate</span>
+                  <span class="bf-bp-meta-val is-amber mono">{gate}</span>
+                </div>
+                <div class="bf-bp-meta-cell">
+                  <span class="label-board">{primaryAirway ? 'Seat · Airway' : 'Seat'}</span>
+                  <span class="bf-bp-meta-val mono">
+                    {seat}
+                    {primaryAirway ? ` · VIA ${primaryAirway}` : ''}
+                  </span>
+                </div>
+                <div class="bf-bp-meta-cell">
+                  <span class="label-board">Route Dist</span>
+                  <span class="bf-bp-meta-val mono">
+                    {formatDistance(
+                      routeStats.distanceKm,
+                      routeStats.distanceNm,
+                      settings.distanceUnit,
+                    )}
+                  </span>
+                </div>
+                <div class="bf-bp-meta-cell">
+                  <span class="label-board">Date</span>
+                  <span class="bf-bp-meta-val mono">{formatDateBoard()}</span>
+                </div>
               </div>
-            )}
-          </div>
 
-          {/* BOARDED Ink Stamp */}
-          <div
-            class={`bf-boarded-stamp mono ${isBoarding ? 'is-visible' : ''}`}
-            aria-hidden={!isBoarding}
-          >
-            <span>BOARDED</span>
-            <span class="bf-stamp-sub">
-              GATE {gate} · {formatDateBoard()}
-            </span>
-          </div>
-        </div>
-
-        {/* PERFORATED DASHED HAIRLINE 1 */}
-        <div class="bf-perf-seam" aria-hidden="true">
-          <span class="bf-perf-notch is-left" />
-          <span class="bf-perf-dash" />
-          <span class="bf-perf-notch is-right" />
-        </div>
-
-        {/* MIDDLE SECTION: DURATION PILLS + AIRCRAFT/REG + SEAT + INTENT */}
-        <div class="bf-pass-section bf-pass-middle">
-          {/* Duration Row */}
-          <div class="bf-group">
-            <div class="bf-group-head">
-              <span class="label-board">Flight Duration</span>
-              <span class="bf-duration-summary mono">
-                {durationMin}m
-                {durationMin >= 60 ? ` · ${formatDurationHuman(durationMin)}` : ''}
-              </span>
-            </div>
-
-            <div class="bf-duration-pills" role="group" aria-label="Flight duration presets">
-              {QUICK_PRESETS.map((preset) => {
-                const active = durationMin === preset && !customDurationOpen;
-                return (
-                  <button
-                    key={preset}
-                    type="button"
-                    class={`bf-pill mono ${active ? 'is-active' : ''}`}
-                    aria-pressed={active}
-                    onClick={() => handleSelectDurationPreset(preset)}
-                  >
-                    {preset}m
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                class={`bf-pill bf-pill-custom mono ${
-                  customDurationOpen || !isPresetActive ? 'is-active' : ''
-                }`}
-                aria-expanded={customDurationOpen}
-                onClick={() => setCustomDurationOpen((open) => !open)}
+              {/* BOARDED Rubber-Stamp Overlay */}
+              <div
+                class={`bf-bp-stamp mono ${stampVisible ? 'is-visible' : ''}`}
+                aria-hidden={!stampVisible}
               >
-                {!isPresetActive ? `${durationMin}m · Custom` : 'Custom'}
-              </button>
+                <span class="bf-bp-stamp-main">BOARDED</span>
+                <span class="bf-bp-stamp-sub">
+                  {boardedClock || formatBoardedClock()} · {origin?.iata ?? '---'}
+                </span>
+              </div>
             </div>
 
-            {customDurationOpen && (
-              <div class="bf-custom-duration-drawer">
+            {/* INTERACTIVE PERFORATION SEAM / SWIPE TRACK (>= 48px touch hit area) */}
+            <div
+              ref={tearTrackRef}
+              role="slider"
+              tabIndex={isTearingLocked ? -1 : 0}
+              aria-label="Swipe left to right along the perforation line to tear boarding pass and board flight, or double-tap"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(tearProgress * 100)}
+              aria-disabled={isTearingLocked}
+              class={`bf-tear-track ${isDraggingTear ? 'is-dragging' : ''} ${
+                isRipped ? 'is-ripped' : ''
+              }`}
+              onPointerDown={handleTearPointerDown}
+              onPointerMove={handleTearPointerMove}
+              onPointerUp={handleTearPointerUp}
+              onPointerCancel={handleTearPointerCancel}
+              onKeyDown={(e) => {
+                if ((e.key === 'Enter' || e.key === ' ') && !isTearingLocked) {
+                  e.preventDefault();
+                  completeBoardingTear();
+                }
+              }}
+            >
+              <span class="bf-bp-notch is-left" aria-hidden="true" />
+              <span class="bf-bp-notch is-right" aria-hidden="true" />
+
+              <div class="bf-tear-line-wrap" aria-hidden="true">
+                <div class="bf-tear-dash" />
                 <div
-                  ref={scrubberRef}
-                  class="bf-scrubber"
-                  role="slider"
-                  tabIndex={0}
-                  aria-label="Custom flight duration in minutes"
-                  aria-valuemin={MIN_DURATION}
-                  aria-valuemax={MAX_DURATION}
-                  aria-valuenow={durationMin}
-                  aria-valuetext={`${durationMin} minutes`}
-                  onPointerDown={handleScrubberPointerDown}
-                  onPointerMove={handleScrubberPointerMove}
-                  onPointerUp={handleScrubberPointerUp}
-                  onPointerCancel={handleScrubberPointerUp}
-                  onKeyDown={handleScrubberKeyDown}
-                >
-                  <div class="bf-scrubber-rail">
-                    <div
-                      class="bf-scrubber-fill"
-                      style={{ width: `${(scrubberRatio * 100).toFixed(3)}%` }}
-                    />
-                  </div>
-
-                  <div class="bf-ticks" aria-hidden="true">
-                    {ticks.map((tick) => {
-                      const pct =
-                        ((tick.value - MIN_DURATION) / (MAX_DURATION - MIN_DURATION)) * 100;
-                      return (
-                        <div
-                          key={tick.value}
-                          class={`bf-tick is-${tick.kind}`}
-                          style={{ left: `${pct.toFixed(3)}%` }}
-                        >
-                          <span class="bf-tick-line" />
-                          {tick.kind === 'major' && (
-                            <span class="bf-tick-label mono">{tick.value}</span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div
-                    class="bf-scrubber-needle"
-                    style={{ left: `${(scrubberRatio * 100).toFixed(3)}%` }}
-                    aria-hidden="true"
-                  >
-                    <span class="bf-needle-cap" />
-                    <span class="bf-needle-stem" />
-                  </div>
-                </div>
-
-                <form
-                  class="bf-exact-min-form"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleSaveDuration();
-                  }}
-                >
-                  <label class="label-board bf-exact-label" htmlFor="bf-exact-min">
-                    Exact (5–180m)
-                  </label>
-                  <input
-                    id="bf-exact-min"
-                    type="text"
-                    inputMode="numeric"
-                    class="bf-exact-input mono"
-                    placeholder={String(durationMin)}
-                    maxLength={3}
-                    value={durationDraft}
-                    onInput={(e) =>
-                      setDurationDraft(
-                        (e.currentTarget as HTMLInputElement).value.replace(/[^0-9]/g, ''),
-                      )
-                    }
-                    onBlur={handleSaveDuration}
-                  />
-                  <button type="submit" class="bf-exact-apply mono">
-                    Set
-                  </button>
-                </form>
-              </div>
-            )}
-          </div>
-
-          {/* Aircraft + Seat Tile Row */}
-          <div class="bf-row-aircraft-seat">
-            <div class="bf-group">
-              <div class="bf-group-head">
-                <span class="label-board">Aircraft &amp; Tail</span>
-                <span class="bf-group-hint mono">{aircraftList.length} Fleet</span>
-              </div>
-              <AircraftSelector
-                aircraftList={aircraftList}
-                selectedId={aircraft?.id ?? aircraftList[0]?.id ?? ''}
-                registration={registration}
-                onSelect={(selected) => handleSelectAircraft(selected.id)}
-              />
-            </div>
-
-            <div class="bf-group">
-              <div class="bf-group-head">
-                <span class="label-board">Seat</span>
-                <div class="bf-seat-quick" role="group" aria-label="Quick seat position toggle">
-                  <button
-                    type="button"
-                    class={`bf-quick-pos mono ${seatPosition === 'WINDOW' ? 'is-active' : ''}`}
-                    title="Select window seat"
-                    onClick={handleQuickWindow}
-                  >
-                    W
-                  </button>
-                  {aisleCols.length > 0 && (
-                    <button
-                      type="button"
-                      class={`bf-quick-pos mono ${seatPosition === 'AISLE' ? 'is-active' : ''}`}
-                      title="Select aisle seat"
-                      onClick={handleQuickAisle}
-                    >
-                      A
-                    </button>
-                  )}
-                </div>
+                  class="bf-tear-unzip"
+                  style={{ transform: `scaleX(${tearProgress.toFixed(4)})` }}
+                />
               </div>
 
-              <button
-                ref={seatTriggerRef}
-                type="button"
-                class={`bf-seat-trigger ${seatMapOpen ? 'is-open' : ''}`}
-                aria-haspopup="dialog"
-                aria-expanded={seatMapOpen}
-                aria-label={`Selected seat ${seat} ${seatPosition}. Click to open cabin seat map.`}
-                onClick={() => setSeatMapOpen(true)}
+              <div
+                class="bf-tear-knob"
+                aria-hidden="true"
+                style={{
+                  transform: `translate3d(${knobTranslatePx.toFixed(2)}px, 0, 0)`,
+                }}
               >
-                <div class="bf-seat-trigger-left">
-                  <span class="bf-seat-code mono">{seat}</span>
-                  <span class="bf-seat-pos mono">{seatPosition}</span>
-                </div>
-                <svg
-                  class="bf-chevron"
-                  width="14"
-                  height="14"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  aria-hidden="true"
-                >
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                   <path
-                    d="M4 6L8 10L12 6"
+                    d="M5 4L9 8L5 12M9.5 4L13.5 8L9.5 12"
                     stroke="currentColor"
                     strokeWidth="1.6"
                     strokeLinecap="round"
+                    strokeLinejoin="round"
                   />
                 </svg>
-              </button>
-            </div>
-          </div>
-
-          {/* Focus Intent Pills */}
-          <div class="bf-group">
-            <div class="bf-group-head">
-              <span class="label-board">Focus Intent</span>
+              </div>
             </div>
 
-            <div class="bf-intent-list" role="radiogroup" aria-label="Focus intent">
-              {allIntentTags.map((tag) => {
-                const isCustom = !BASE_INTENT_TAGS.some((base) => base === tag);
-                const active = intentTag === tag;
-                return (
-                  <div key={tag} class={`bf-intent-chip-wrap ${active ? 'is-active' : ''}`}>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      class={`bf-intent-chip ${active ? 'is-active' : ''}`}
-                      onClick={() => setIntentTag(tag)}
-                    >
-                      {tag}
-                    </button>
-                    {isCustom && (
-                      <button
-                        type="button"
-                        class="bf-intent-remove mono"
-                        aria-label={`Remove ${tag} tag`}
-                        onClick={() => handleRemoveCustomTag(tag)}
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
+            {/* LOWER DETACHABLE STUB (Pure transform + opacity rip) */}
+            <div
+              class={`bf-bp-stub ${isDraggingTear ? 'is-dragging' : ''} ${
+                isRipped ? 'is-ripped' : ''
+              }`}
+              style={stubDragStyle}
+            >
+              <svg
+                class="bf-bp-barcode"
+                viewBox="0 0 260 34"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                {barcodeBars.map((bar, i) => (
+                  <rect key={i} x={bar.x} y={0} width={bar.w} height={34} fill="currentColor" />
+                ))}
+              </svg>
 
-              {addingTag ? (
-                <form
-                  class="bf-tag-form"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleAddCustomTag();
-                  }}
-                >
-                  <input
-                    type="text"
-                    class="bf-tag-input"
-                    placeholder="Custom tag..."
-                    maxLength={20}
-                    value={newTagDraft}
-                    autoFocus
-                    onInput={(e) => setNewTagDraft((e.currentTarget as HTMLInputElement).value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
-                        setAddingTag(false);
-                        setNewTagDraft('');
-                      }
-                    }}
-                  />
-                  <button type="submit" class="bf-tag-confirm mono">
-                    Add
-                  </button>
-                </form>
-              ) : (
-                <button
-                  type="button"
-                  class="bf-intent-add mono"
-                  onClick={() => setAddingTag(true)}
-                >
-                  + Custom
-                </button>
-              )}
+              <div class="bf-bp-stub-hint mono">
+                {isRipped
+                  ? 'STUB DETACHED · CLEARED FOR TAKEOFF'
+                  : tearProgress >= TEAR_THRESHOLD
+                    ? 'RELEASE TO TEAR & BOARD'
+                    : 'SWIPE ALONG LINE TO TEAR & BOARD'}
+              </div>
             </div>
           </div>
         </div>
-
-        {/* PERFORATED DASHED HAIRLINE 2 */}
-        <div class="bf-perf-seam" aria-hidden="true">
-          <span class="bf-perf-notch is-left" />
-          <span class="bf-perf-dash" />
-          <span class="bf-perf-notch is-right" />
-        </div>
-
-        {/* BOTTOM CTA STUB: SUBTLE BARCODE + FULL-WIDTH AMBER BOARD FLIGHT BUTTON */}
-        <div class="bf-pass-section bf-pass-bottom">
-          <div class="bf-stub-strip">
-            <svg class="bf-barcode" viewBox="0 0 260 22" preserveAspectRatio="none" aria-hidden="true">
-              {barcodeBars.map((bar, i) => (
-                <rect key={i} x={bar.x} y={0} width={bar.w} height={22} fill="currentColor" />
-              ))}
-            </svg>
-            <div class="bf-stub-meta mono">
-              <span>
-                {origin?.iata ?? '---'}→{destination?.iata ?? '---'}
-              </span>
-              <span>·</span>
-              <span>{aircraft?.shortName ?? '--'}{registration ? ` ${registration}` : ''}</span>
-              <span>·</span>
-              <span>SEAT {seat}</span>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            class="bf-board-cta mono"
-            disabled={!canDepart || isBoarding}
-            onClick={triggerDepart}
-          >
-            {isBoarding
-              ? 'BOARDED — CLEARED FOR DEPARTURE'
-              : !canDepart
-                ? 'SELECT DISTINCT AIRPORTS'
-                : `BOARD FLIGHT · ${durationMin}M`}
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* SEARCHABLE AIRPORT PICKER MODAL */}
       {activeAirportPicker && (

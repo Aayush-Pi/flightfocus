@@ -47,14 +47,26 @@
   padding-bottom: 20px;
 }
 
-.bf-pass-bottom {
+.bf-setup-lower {
   border-bottom: 1px solid var(--border-hairline);
   border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-  padding-top: 18px;
   padding-bottom: 22px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+}
+
+/* Snappy 180ms step entrance transition */
+.bf-step-enter {
+  animation: bfStepIn 180ms var(--ease-instrument) both;
+}
+
+@keyframes bfStepIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
 /* Top Eyebrow Row */
@@ -851,34 +863,11 @@
   border-radius: var(--radius-pill);
 }
 
-/* Bottom CTA Stub */
-.bf-stub-strip {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.bf-barcode {
-  width: 100%;
-  height: 20px;
-  color: var(--text-primary);
-  opacity: 0.45;
-}
-
-.bf-stub-meta {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  font-size: 10.5px;
-  color: var(--text-muted);
-  letter-spacing: var(--tracking-label);
-  flex-wrap: wrap;
-}
-
+/* Primary Step 1 CTA */
 .bf-board-cta {
   width: 100%;
   min-height: 52px;
+  margin-top: 4px;
   padding: 0 20px;
   border-radius: var(--radius-tile);
   background-color: var(--accent-amber);
@@ -905,53 +894,403 @@
   opacity: 0.5;
 }
 
-/* BOARDED Ink Stamp */
-.bf-boarded-stamp {
-  position: absolute;
-  top: 50%;
-  left: 50%;
+/* =====================================================================
+   STEP 2 — BOARDING PASS WITH SWIPE-TO-TEAR RIP & BOARDED STAMP
+   ===================================================================== */
+
+.bf-bp-stage {
+  width: 100%;
+  max-width: 520px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bf-bp-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 2px;
+}
+
+.bf-back-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  transition:
+    border-color var(--dur-fast) var(--ease-instrument),
+    color var(--dur-fast) var(--ease-instrument),
+    transform var(--dur-fast) var(--ease-instrument);
+}
+
+.bf-back-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.bf-back-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.bf-bp-step-tag {
+  font-size: 11px;
+  color: var(--text-muted);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+.bf-bp-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+/* Upper Pass */
+.bf-bp-upper {
+  position: relative;
+  background-color: var(--bg-surface);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: none;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  padding: 24px 26px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  overflow: hidden;
+}
+
+.bf-bp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.bf-bp-airframe {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-obsidian);
+  border: 1px solid var(--border-hairline);
+}
+
+.bf-bp-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.bf-bp-stop {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bf-bp-stop.is-right {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.bf-bp-iata {
+  font-size: clamp(2.4rem, 7vw, 3.25rem);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+}
+
+.bf-bp-city {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.bf-bp-center {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 8px;
+}
+
+.bf-bp-center-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bf-bp-plane {
+  color: var(--accent-amber);
+  transform: rotate(90deg);
+}
+
+.bf-bp-dur-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-obsidian);
+  border: 1px solid var(--border-hairline);
+}
+
+/* Clean 2-Row Metadata Grid */
+.bf-bp-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.bf-bp-meta-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bf-bp-meta-val {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bf-bp-meta-val.is-amber {
+  color: var(--accent-amber);
+}
+
+/* Restrained Amber Rubber Stamp Overlay */
+.bf-bp-stamp {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
   padding: 10px 24px;
   border: 2px solid var(--accent-amber);
-  outline: 1px solid rgba(245, 197, 66, 0.45);
+  outline: 1px solid rgba(245, 197, 66, 0.55);
   outline-offset: 3px;
-  border-radius: var(--radius-xs);
-  background-color: rgba(11, 13, 17, 0.94);
+  border-radius: 6px;
+  background-color: rgba(11, 13, 17, 0.88);
   color: var(--accent-amber);
-  font-size: 22px;
-  font-weight: 800;
-  letter-spacing: 0.22em;
   pointer-events: none;
   opacity: 0;
-  transform: translate(-50%, -50%) rotate(-7deg) scale(1.26);
+  transform: translate3d(-50%, -50%, 0) rotate(-10deg) scale(1.55);
+  transition:
+    transform 180ms var(--ease-instrument),
+    opacity 180ms var(--ease-instrument);
 }
 
-.bf-boarded-stamp .bf-stamp-sub {
-  font-size: 9px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  border-top: 1px solid rgba(245, 197, 66, 0.45);
-  padding-top: 3px;
+.bf-bp-stamp.is-visible {
+  opacity: 0.92;
+  transform: translate3d(-50%, -50%, 0) rotate(-10deg) scale(1);
+}
+
+.bf-bp-stamp-main {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  line-height: 1.05;
+}
+
+.bf-bp-stamp-sub {
   width: 100%;
   text-align: center;
+  padding-top: 4px;
+  border-top: 1px solid rgba(245, 197, 66, 0.48);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
 }
 
-.bf-boarded-stamp.is-visible {
-  animation: bfStampLock 220ms var(--ease-instrument) forwards;
+/* Interactive Perforation Seam / Swipe Track (>= 48px vertical hit area) */
+.bf-tear-track {
+  position: relative;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  background-color: var(--bg-surface);
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+  z-index: 4;
 }
 
-@keyframes bfStampLock {
-  0% {
-    opacity: 0;
-    transform: translate(-50%, -50%) rotate(-10deg) scale(1.28);
-  }
-  100% {
-    opacity: 1;
-    transform: translate(-50%, -50%) rotate(-7deg) scale(1);
-  }
+.bf-tear-track.is-dragging {
+  cursor: grabbing;
+}
+
+.bf-tear-track.is-ripped {
+  cursor: default;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+.bf-tear-track:focus-visible {
+  outline: 1px solid var(--accent-amber);
+  outline-offset: -2px;
+}
+
+.bf-bp-notch {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background-color: var(--bg-obsidian);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  z-index: 2;
+  pointer-events: none;
+}
+
+.bf-bp-notch.is-left {
+  left: -10px;
+}
+
+.bf-bp-notch.is-right {
+  right: -10px;
+}
+
+.bf-tear-line-wrap {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 50%;
+  height: 2px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.bf-tear-dash {
+  width: 100%;
+  height: 0;
+  border-top: 1.5px dashed rgba(255, 255, 255, 0.14);
+}
+
+.bf-tear-unzip {
+  position: absolute;
+  inset: 0;
+  background-color: var(--accent-amber);
+  transform-origin: left center;
+  transition: transform 220ms var(--ease-instrument);
+}
+
+.bf-tear-track.is-dragging .bf-tear-unzip {
+  transition: none;
+}
+
+.bf-tear-knob {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  width: 38px;
+  height: 38px;
+  margin-top: -19px;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-obsidian);
+  border: 1.5px solid var(--accent-amber);
+  color: var(--accent-amber);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 3;
+  pointer-events: none;
+  transition:
+    transform 220ms var(--ease-instrument),
+    opacity 200ms var(--ease-instrument),
+    background-color var(--dur-fast) var(--ease-instrument);
+}
+
+.bf-tear-track.is-dragging .bf-tear-knob {
+  transition: background-color var(--dur-fast) var(--ease-instrument);
+  background-color: var(--accent-amber);
+  color: var(--text-inverse);
+}
+
+.bf-tear-track.is-ripped .bf-tear-knob {
+  opacity: 0;
+}
+
+/* Lower Detachable Stub */
+.bf-bp-stub {
+  background-color: var(--bg-surface);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: none;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  padding: 10px 26px 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  transform-origin: left top;
+  transition:
+    transform 220ms var(--ease-instrument),
+    opacity 220ms var(--ease-instrument);
+}
+
+.bf-bp-stub.is-dragging {
+  transition: none;
+}
+
+.bf-bp-stub.is-ripped {
+  transform: translate3d(8px, 44px, 0) rotate(5deg);
+  opacity: 0;
+  transition:
+    transform 300ms var(--ease-instrument),
+    opacity 300ms var(--ease-instrument);
+  pointer-events: none;
+}
+
+.bf-bp-barcode {
+  width: 100%;
+  height: 34px;
+  color: var(--text-primary);
+  opacity: 0.72;
+}
+
+.bf-bp-stub-hint {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  text-align: center;
 }
 
 /* =====================================================================
@@ -1341,10 +1680,18 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bf-boarded-stamp.is-visible {
+  .bf-step-enter,
+  .bf-bp-stamp,
+  .bf-bp-stub,
+  .bf-tear-knob,
+  .bf-tear-unzip {
     animation: none !important;
-    opacity: 1;
-    transform: translate(-50%, -50%) rotate(-7deg) scale(1);
+    transition: none !important;
+  }
+
+  .bf-bp-stamp.is-visible {
+    opacity: 0.92;
+    transform: translate3d(-50%, -50%, 0) rotate(-10deg) scale(1);
   }
 }
 
@@ -1361,6 +1708,19 @@
 
   .bf-pass-section {
     padding: 18px 18px;
+  }
+
+  .bf-bp-upper {
+    padding: 20px 18px 18px;
+  }
+
+  .bf-bp-stub {
+    padding: 10px 18px 20px;
+  }
+
+  .bf-back-btn {
+    min-height: 44px;
+    padding: 0 14px;
   }
 
   .bf-pill {
@@ -1407,8 +1767,7 @@
     gap: 14px;
   }
 
-  .bf-boarded-stamp {
-    font-size: 18px;
-    padding: 8px 16px;
+  .bf-bp-stamp-main {
+    font-size: 20px;
   }
 }
