@@ -554,11 +554,11 @@ function drawDistantCruiseTraffic(
 
   const t = phaseSec / activeSec; // 0..1 across the sky
   const cycleIdx = Math.floor((clockSec + routeSeed * 19.3) / cycleSec);
-  const dir = (cycleIdx + routeSeed) % 2 === 0 ? 1 : -1;
+  const dir = 1; // Scroll left-to-right to match starboard window view (nose to the left)
   const laneRand = (((cycleIdx * 73 + routeSeed * 17) % 100) + 100) % 100 / 100;
 
-  const startX = dir > 0 ? -w * 0.1 : w * 1.1;
-  const endX = dir > 0 ? w * 1.1 : -w * 0.1;
+  const startX = -w * 0.1;
+  const endX = w * 1.1;
   const startY = horizonY * lerp(0.28, 0.54, laneRand);
   const endY = startY + lerp(-h * 0.04, h * 0.035, 1 - laneRand);
 
@@ -722,7 +722,7 @@ function drawTerminalAndJetBridges(
     const bay = TERMINAL_BAYS[i];
     const bw = bay.w * stripW;
     const bh = baseH * bay.hFactor;
-    const drawX = (wrap01(bay.x - scroll) - 0.18) * stripW;
+    const drawX = (wrap01(bay.x + scroll) - 0.18) * stripW;
     if (drawX + bw < -40 || drawX > w + 40) continue;
 
     const by = apronLineY - bh;
@@ -832,7 +832,7 @@ function drawGseVehicles(
     const v = GSE_VEHICLES[i];
     const laneOffset = isMoving ? simTimeSec * v.speedFactor * 0.05 : 0;
     const parallax = v.lane === 0 ? 1.15 : 1.55;
-    const nx = wrap01(v.x - scroll * parallax - laneOffset);
+    const nx = wrap01(v.x + scroll * parallax + laneOffset);
     const vx = (nx - 0.1) * (w * 1.25);
     if (vx < -70 || vx > w + 70) continue;
 
@@ -909,13 +909,13 @@ function drawTarmacAndTaxiway(
   ctx.fillStyle = tarmacGrad;
   ctx.fillRect(0, horizonY, w, groundH);
 
-  // Subtle concrete apron seam lines scrolling horizontally in perspective
+  // Subtle concrete apron seam lines scrolling left-to-right in perspective
   const seamStep = 0.085;
   const seamShift = wrap01(scroll * 1.9);
   ctx.strokeStyle = rgbStr(sky.seamRgb, 0.38);
   ctx.lineWidth = 1;
   for (let i = -2; i < 15; i++) {
-    const u = (i * seamStep - seamShift * seamStep) * 1.35;
+    const u = (i * seamStep + seamShift * seamStep) * 1.35;
     const topX = w * 0.5 + (u - 0.5) * w * 0.85;
     const botX = w * 0.5 + (u - 0.5) * w * 1.75;
     ctx.beginPath();
@@ -961,7 +961,7 @@ function drawTarmacAndTaxiway(
   ctx.strokeStyle = rgbStr([224, 182, 68], 0.36);
   ctx.lineWidth = Math.max(1.2, groundH * 0.012);
   for (let i = 0; i < 3; i++) {
-    const lx = (wrap01(i * 0.36 + 0.18 - leadShift) - 0.1) * (w * 1.25);
+    const lx = (wrap01(i * 0.36 + 0.18 + leadShift) - 0.1) * (w * 1.25);
     ctx.beginPath();
     ctx.moveTo(lx + w * 0.08, horizonY + groundH * 0.14);
     ctx.quadraticCurveTo(lx + w * 0.02, taxiEdgeY, lx - w * 0.03, taxiCenterY);
@@ -973,7 +973,7 @@ function drawTarmacAndTaxiway(
   const greenColor: [number, number, number] = [72, 204, 126];
   const edgeShift = wrap01(scroll * 1.55);
   for (let i = 0; i < TAXI_EDGE_COUNT; i++) {
-    const nx = wrap01(i / TAXI_EDGE_COUNT - edgeShift);
+    const nx = wrap01(i / TAXI_EDGE_COUNT + edgeShift);
     const lx = (nx - 0.06) * (w * 1.14);
     if (lx < -10 || lx > w + 10) continue;
     drawLightDot(ctx, lx, taxiEdgeY - 1.5, Math.max(1.5, groundH * 0.011), blueColor, 0.9 * sky.lightBoost, 2.8);
@@ -982,7 +982,7 @@ function drawTarmacAndTaxiway(
   // Green taxiway centerline lights embedded in tarmac
   const centerShift = wrap01(scroll * 2.1);
   for (let i = 0; i < TAXI_CENTER_COUNT; i++) {
-    const nx = wrap01(i / TAXI_CENTER_COUNT - centerShift);
+    const nx = wrap01(i / TAXI_CENTER_COUNT + centerShift);
     const lx = (nx - 0.06) * (w * 1.14);
     if (lx < -10 || lx > w + 10) continue;
     drawLightDot(ctx, lx, taxiCenterY, Math.max(1.8, groundH * 0.013), greenColor, 0.92 * sky.lightBoost, 2.5);
@@ -991,7 +991,7 @@ function drawTarmacAndTaxiway(
   // Near edge subtle blue markers
   const nearShift = wrap01(scroll * 2.9);
   for (let i = 0; i < 8; i++) {
-    const nx = wrap01(i / 8 - nearShift);
+    const nx = wrap01(i / 8 + nearShift);
     const lx = (nx - 0.06) * (w * 1.14);
     if (lx < -10 || lx > w + 10) continue;
     drawLightDot(ctx, lx, taxiNearY, Math.max(2.1, groundH * 0.015), blueColor, 0.85 * sky.lightBoost, 2.8);
@@ -1003,7 +1003,7 @@ function drawTarmacAndTaxiway(
     const wigOnA = Math.sin(simTimeSec * 6.0) >= 0;
     const holdShift = wrap01(scroll * 1.8);
     for (let i = 0; i < HOLD_SHORT_POSITIONS.length; i++) {
-      const hx = (wrap01(HOLD_SHORT_POSITIONS[i] - holdShift) - 0.08) * (w * 1.2);
+      const hx = (wrap01(HOLD_SHORT_POSITIONS[i] + holdShift) - 0.08) * (w * 1.2);
       if (hx < -32 || hx > w + 32) continue;
 
       // Painted double solid + dashed yellow hold-short line on tarmac
@@ -1095,9 +1095,9 @@ function drawActiveRunway(
   ctx.lineTo(w * 1.15, nearEdgeY);
   ctx.stroke();
 
-  // Threshold piano keys (appear near start of takeoff roll or touchdown threshold)
-  const keyShift = (0.28 - rollFraction * 2.2) * w;
-  if (keyShift > -w * 0.45 && keyShift < w * 1.15) {
+  // Threshold piano keys (scroll left-to-right as aircraft rolls forward toward nose-left)
+  const keyShift = (0.62 + rollFraction * 2.2) * w;
+  if (keyShift > -w * 0.45 && keyShift < w * 1.45) {
     ctx.fillStyle = rgbStr([232, 236, 240], 0.82);
     const keyCount = 6;
     const bandH = nearEdgeY - farEdgeY;
@@ -1105,34 +1105,34 @@ function drawActiveRunway(
       const ky = farEdgeY + (k + 0.3) * (bandH / keyCount);
       ctx.fillRect(keyShift, ky, Math.max(26, w * 0.09), Math.max(3, bandH * 0.085));
     }
-    // Aiming point blocks just downrange of piano keys
-    const aimX = keyShift + Math.max(48, w * 0.2);
+    // Aiming point blocks downrange (to the left of piano keys)
+    const aimX = keyShift - Math.max(48, w * 0.2);
     ctx.fillRect(aimX, farEdgeY + bandH * 0.16, Math.max(28, w * 0.1), bandH * 0.14);
     ctx.fillRect(aimX, nearEdgeY - bandH * 0.3, Math.max(28, w * 0.1), bandH * 0.14);
   }
 
-  // Dashed white runway centerline
+  // Dashed white runway centerline scrolling left-to-right
   const dashPeriod = w * 0.19;
   const dashShift = (scroll * w * 3.8) % dashPeriod;
   ctx.fillStyle = rgbStr([234, 238, 244], 0.85);
   const dashH = Math.max(2.5, groundH * 0.022);
   for (let x = -dashPeriod; x < w + dashPeriod; x += dashPeriod) {
-    ctx.fillRect(x - dashShift, centerY - dashH * 0.5, dashPeriod * 0.52, dashH);
+    ctx.fillRect(x + dashShift, centerY - dashH * 0.5, dashPeriod * 0.52, dashH);
   }
 
-  // White runway edge & centerline lights
+  // White runway edge & centerline lights scrolling left-to-right
   const whiteCore: [number, number, number] = [242, 245, 248];
   const rwyLightCount = 14;
   const edgeLightShift = wrap01(scroll * 3.2);
   for (let i = 0; i < rwyLightCount; i++) {
-    const lx = (wrap01(i / rwyLightCount - edgeLightShift) - 0.06) * (w * 1.16);
+    const lx = (wrap01(i / rwyLightCount + edgeLightShift) - 0.06) * (w * 1.16);
     if (lx < -12 || lx > w + 12) continue;
     drawLightDot(ctx, lx, farEdgeY - 1, Math.max(1.5, groundH * 0.012), whiteCore, 0.92 * sky.lightBoost, 2.7);
     drawLightDot(ctx, lx, centerY, Math.max(1.6, groundH * 0.012), whiteCore, 0.82 * sky.lightBoost, 2.3);
     drawLightDot(ctx, lx, nearEdgeY + 1, Math.max(2.0, groundH * 0.015), whiteCore, 0.95 * sky.lightBoost, 2.8);
   }
 
-  // Black-with-white distance-remaining signboards ('8', '6', '4', '2')
+  // Black-with-white distance-remaining signboards ('8', '6', '4', '2') scrolling left-to-right
   const signH = clamp(groundH * 0.125, 13, 22);
   const signW = signH * 0.95;
   ctx.font = `600 ${Math.round(signH * 0.66)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
@@ -1141,8 +1141,8 @@ function drawActiveRunway(
 
   for (let i = 0; i < RUNWAY_SIGNS.length; i++) {
     const s = RUNWAY_SIGNS[i];
-    const rel = s.pos - rollFraction;
-    // Map cleanly across window width during roll
+    const rel = rollFraction - s.pos;
+    // Enter from left and pass cleanly to right in order 8 -> 6 -> 4 -> 2
     const sx = w * 0.5 + rel * w * 2.8;
     if (sx < -signW * 2 || sx > w + signW * 2) continue;
 
@@ -1272,7 +1272,7 @@ function drawDistantHangars(
     const hg = HANGARS[i];
     const hw = hg.w * stripW;
     const hh = baseH * hg.hFactor;
-    const hx = (wrap01(hg.x - scroll * 0.45) - 0.15) * stripW;
+    const hx = (wrap01(hg.x + scroll * 0.45) - 0.15) * stripW;
     if (hx + hw < -30 || hx > w + 30) continue;
 
     if (hg.arched) {
@@ -2072,14 +2072,13 @@ function drawWingDynamicOverlays(
     );
   }
 
-  // Port navigation light (aviation crimson #D94848) with soft radial halo (zero shadowBlur)
+  // Starboard (right wing) navigation light (aviation emerald #3DA66B) with soft radial halo (zero shadowBlur)
   const nightBoost = clamp(sky.starAlpha * 0.75 + 0.25, 0.25, 1);
-  const portCrimson: [number, number, number] = [217, 72, 72];
-  drawSoftHaloLight(ctx, navX, navY + vibOffsetY, 1.65, 8.5, portCrimson, 0.86 * nightBoost);
+  const starboardGreen: [number, number, number] = [61, 166, 107];
+  const beaconRed: [number, number, number] = [217, 72, 72];
+  drawSoftHaloLight(ctx, navX, navY + vibOffsetY, 1.65, 8.5, starboardGreen, 0.88 * nightBoost);
 
-  // Subtle starboard-side green anti-collision reflection hint on distant leading fairing edge at night?
-  // No — keep wing optics strictly authentic: port wingtip = crimson nav + white double-blink strobe +
-  // faint red belly beacon pulse reflection under the wing root on dark nights.
+  // Faint red fuselage belly anti-collision beacon wash under wing root on dark nights
   if (sky.lightBoost > 0.62) {
     const beaconCycle = timeSec % 1.65;
     if (beaconCycle < 0.12) {
@@ -2091,7 +2090,7 @@ function drawWingDynamicOverlays(
         h * 0.96 + vibOffsetY,
         0,
         Math.min(w, h) * 0.16,
-        portCrimson,
+        beaconRed,
         0.22 * beaconFade * beaconNightAmt
       );
     }
@@ -2262,14 +2261,14 @@ export function CabinWindow({
       if (tel.phaseProgress < 0.28) {
         horizonFrac = 0.6;
       } else if (tel.phaseProgress < 0.42) {
-        // Smooth rotation: pitch horizon downward as nose lifts off!
+        // Smooth rotation: pitch nose-left upward (counter-clockwise horizon tilt) as aircraft lifts off
         const rot = smoothstep(0.28, 0.42, tel.phaseProgress);
         horizonFrac = lerp(0.6, 0.49, rot);
-        pitchTiltRad = lerp(0, 0.048, rot);
+        pitchTiltRad = lerp(0, -0.048, rot);
       } else {
         const climbSettle = smoothstep(0.42, 0.88, tel.phaseProgress);
         horizonFrac = lerp(0.49, 0.53, climbSettle);
-        pitchTiltRad = lerp(0.048, 0, climbSettle);
+        pitchTiltRad = lerp(-0.048, 0, climbSettle);
       }
     } else if (tel.phase === 'CRUISE') {
       horizonFrac = 0.53;
@@ -2282,11 +2281,11 @@ export function CabinWindow({
         // Gentle flare cushion right before touchdown at 0.72
         const flare = smoothstep(0.64, 0.72, tel.phaseProgress);
         horizonFrac = lerp(0.585, 0.555, flare);
-        pitchTiltRad = lerp(0, 0.022, flare);
+        pitchTiltRad = lerp(0, -0.022, flare);
       } else {
         const settle = smoothstep(0.74, 0.86, tel.phaseProgress);
         horizonFrac = lerp(0.555, 0.59, settle);
-        pitchTiltRad = lerp(0.022, 0, settle);
+        pitchTiltRad = lerp(-0.022, 0, settle);
       }
     }
     const horizonY = Math.round(h * horizonFrac);
@@ -2467,7 +2466,7 @@ export function CabinWindow({
       if (cloudDensity < 0.18 && c.layer === 1 && i % 2 === 1) continue;
       const layerSpeed = cloudSpeedBase * (c.layer === 0 ? 0.45 : c.layer === 1 ? 0.9 : 1.55);
       const wrapW = 1.4;
-      const cx = ((((c.x - simTimeSec * layerSpeed) % wrapW) + wrapW) % wrapW - 0.2) * w;
+      const cx = ((((c.x + simTimeSec * layerSpeed) % wrapW) + wrapW) % wrapW - 0.2) * w;
       const cy = cloudBandTop + c.y * cloudBandHeight;
       const rx = c.w * w * 0.5 * cloudWidthMul;
       const ry = c.h * h * 0.5 * cloudThicknessMul;
@@ -2509,8 +2508,8 @@ export function CabinWindow({
       drawTarmacAndTaxiway(ctx, w, h, horizonY, gateScroll, simTimeSec, sky, 1, false);
       drawGseVehicles(ctx, w, horizonY, groundH, gateScroll, simTimeSec, false, sky, 1);
     } else if (tel.phase === 'TAXI') {
-      // Layered horizontal parallax taxi past hangars, ATC tower, terminal bays, GSE, lights & wig-wag bars
-      const towerX = (wrap01(0.76 - scroll * 0.48) - 0.12) * (w * 1.4);
+      // Layered horizontal parallax taxi (left-to-right) past hangars, ATC tower, terminal bays, GSE, lights & wig-wag bars
+      const towerX = (wrap01(0.24 + scroll * 0.48) - 0.12) * (w * 1.4);
       drawDistantHangars(ctx, w, horizonY, scroll, sky, 1);
       if (towerX > -60 && towerX < w + 60) {
         drawControlTower(ctx, towerX, horizonY, clamp(w / 520, 0.72, 1.15), sky, simTimeSec, 1);
@@ -2527,8 +2526,8 @@ export function CabinWindow({
         const dropOffset = smoothstep(0.28, 0.56, tel.phaseProgress) * groundH * 0.58;
         const rwyHorizon = horizonY + dropOffset;
 
-        // Distant receding terminal & ATC tower silhouette behind the runway
-        const towerX = (wrap01(0.68 - scroll * 0.35) - 0.1) * (w * 1.35);
+        // Distant receding terminal & ATC tower silhouette behind the runway (scrolling left-to-right)
+        const towerX = (wrap01(0.32 + scroll * 0.35) - 0.1) * (w * 1.35);
         drawDistantHangars(ctx, w, rwyHorizon, scroll * 0.6, sky, rwyFade * 0.75);
         if (towerX > -50 && towerX < w + 50) {
           drawControlTower(ctx, towerX, rwyHorizon, clamp(w / 560, 0.65, 1.05), sky, simTimeSec, rwyFade * 0.85);
@@ -2567,9 +2566,9 @@ export function CabinWindow({
           drawActiveRunway(ctx, w, h, horizonY, scroll, 0.06 + rwyCrossfade * 0.08, sky, rwyCrossfade, pitchTiltRad);
         }
       } else {
-        // Rollout on active runway decelerating smoothly past distance signs ('4', '2')
+        // Rollout on active runway decelerating smoothly past distance signs ('4', '2') left-to-right
         const rollOut = (tel.phaseProgress - touchdown) / (1 - touchdown);
-        const towerX = (wrap01(0.78 - scroll * 0.32) - 0.1) * (w * 1.3);
+        const towerX = (wrap01(0.22 + scroll * 0.32) - 0.1) * (w * 1.3);
         drawDistantHangars(ctx, w, horizonY, scroll * 0.5, sky, 0.85);
         if (towerX > -50 && towerX < w + 50) {
           drawControlTower(ctx, towerX, horizonY, clamp(w / 520, 0.72, 1.12), sky, simTimeSec, 0.92);
