@@ -15,6 +15,7 @@ import {
   pickRandomRoute,
   recommendRoutes,
 } from './engine/flightMath';
+import { getSimulatedMetar } from './engine/metarSim';
 import { createKeepAwakeController } from './platform/keepAwake';
 import {
   deleteSession,
@@ -197,6 +198,31 @@ export function App() {
     );
     return { origin, destination, aircraft, elapsedMs, telemetry };
   }, [activeFlight, nowMs]);
+
+  const utcHourBucketMs = Math.floor(nowMs / 3_600_000) * 3_600_000;
+  const activeOrigin = activeContext?.origin ?? null;
+  const activeDestination = activeContext?.destination ?? null;
+  const originMetar = useMemo(
+    () => (activeOrigin ? getSimulatedMetar(activeOrigin, utcHourBucketMs) : null),
+    [activeOrigin?.iata, utcHourBucketMs]
+  );
+  const destMetar = useMemo(
+    () => (activeDestination ? getSimulatedMetar(activeDestination, utcHourBucketMs) : null),
+    [activeDestination?.iata, utcHourBucketMs]
+  );
+
+  const blendedWeather = useMemo(() => {
+    if (!originMetar || !destMetar || !activeContext) {
+      return { cloudDensity: 0.45, hazeDensity: 0.2 };
+    }
+    const t = Math.max(0, Math.min(1, activeContext.telemetry.progress));
+    return {
+      cloudDensity:
+        originMetar.cloudDensity + (destMetar.cloudDensity - originMetar.cloudDensity) * t,
+      hazeDensity:
+        originMetar.hazeDensity + (destMetar.hazeDensity - originMetar.hazeDensity) * t,
+    };
+  }, [originMetar, destMetar, Math.round((activeContext?.telemetry.progress ?? 0) * 100)]);
 
   // Drift-free strict 1 Hz timer + pause when hidden + immediate visibilitychange resync.
   useEffect(() => {
@@ -677,6 +703,8 @@ export function App() {
                 onMapStyleChange={handleMapStyleChange}
                 compact={compact}
                 ecoMode={settings.ecoMode}
+                showTraffic={settings.showTraffic}
+                onToggleTraffic={(enabled) => handleUpdateSettings({ showTraffic: enabled })}
                 interactive={!compact}
               />
             )}
@@ -693,6 +721,9 @@ export function App() {
                 paused={activeFlight.status === 'paused'}
                 compact={compact}
                 ecoMode={settings.ecoMode}
+                showTraffic={settings.showTraffic}
+                weatherCloudDensity={blendedWeather.cloudDensity}
+                weatherHazeDensity={blendedWeather.hazeDensity}
               />
             )}
           />

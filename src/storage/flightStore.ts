@@ -226,6 +226,8 @@ function mergeSettings(raw: unknown): UserSettings {
         : DEFAULT_USER_SETTINGS.distanceUnit,
     ecoMode:
       typeof r.ecoMode === 'boolean' ? r.ecoMode : DEFAULT_USER_SETTINGS.ecoMode,
+    showTraffic:
+      typeof r.showTraffic === 'boolean' ? r.showTraffic : DEFAULT_USER_SETTINGS.showTraffic,
     customIntentTags: customTags,
   };
 }

@@ -510,6 +510,100 @@ function drawLightDot(
   ctx.fill();
 }
 
+function drawSoftHaloLight(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  coreR: number,
+  haloR: number,
+  color: [number, number, number],
+  alpha: number
+): void {
+  if (alpha < 0.02) return;
+  const grad = ctx.createRadialGradient(x, y, 0, x, y, haloR);
+  grad.addColorStop(0, rgbStr(color, alpha * 0.58));
+  grad.addColorStop(0.32, rgbStr(color, alpha * 0.22));
+  grad.addColorStop(1, rgbStr(color, 0));
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(x, y, haloR, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (coreR > 0) {
+    ctx.beginPath();
+    ctx.arc(x, y, coreR, 0, Math.PI * 2);
+    ctx.fillStyle = rgbStr(color, clamp(alpha * 1.1, 0, 1));
+    ctx.fill();
+  }
+}
+
+function drawDistantCruiseTraffic(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  horizonY: number,
+  sky: SkyPalette,
+  clockSec: number,
+  cloudDensity: number,
+  routeSeed: number
+): void {
+  const cycleSec = 76;
+  const activeSec = 48;
+  const phaseSec = ((clockSec + routeSeed * 19.3) % cycleSec + cycleSec) % cycleSec;
+  if (phaseSec > activeSec) return;
+
+  const t = phaseSec / activeSec; // 0..1 across the sky
+  const cycleIdx = Math.floor((clockSec + routeSeed * 19.3) / cycleSec);
+  const dir = (cycleIdx + routeSeed) % 2 === 0 ? 1 : -1;
+  const laneRand = (((cycleIdx * 73 + routeSeed * 17) % 100) + 100) % 100 / 100;
+
+  const startX = dir > 0 ? -w * 0.1 : w * 1.1;
+  const endX = dir > 0 ? w * 1.1 : -w * 0.1;
+  const startY = horizonY * lerp(0.28, 0.54, laneRand);
+  const endY = startY + lerp(-h * 0.04, h * 0.035, 1 - laneRand);
+
+  const px = lerp(startX, endX, t);
+  const py = lerp(startY, endY, t);
+
+  // Fade gently near entry/exit and soften slightly under heavy overcast
+  const edgeFade = smoothstep(0.0, 0.12, t) * (1 - smoothstep(0.88, 1.0, t));
+  const weatherAtten = 1 - cloudDensity * 0.38;
+  const vis = edgeFade * weatherAtten;
+  if (vis < 0.03) return;
+
+  // Pale high-altitude contrail filament trailing behind the aircraft
+  const trailSpan = 0.24;
+  const tailT = Math.max(0, t - trailSpan);
+  const tx = lerp(startX, endX, tailT);
+  const ty = lerp(startY, endY, tailT);
+  const contrailColor = lerpRgb(sky.cloudTop, [232, 236, 242], 0.55);
+  const trailAlpha = (0.14 + (1 - sky.starAlpha * 0.55) * 0.18) * vis;
+
+  const trailGrad = ctx.createLinearGradient(tx, ty, px, py);
+  trailGrad.addColorStop(0, rgbStr(contrailColor, 0));
+  trailGrad.addColorStop(0.55, rgbStr(contrailColor, trailAlpha * 0.45));
+  trailGrad.addColorStop(1, rgbStr(contrailColor, trailAlpha));
+
+  ctx.save();
+  ctx.strokeStyle = trailGrad;
+  ctx.lineWidth = Math.max(1, h * 0.003);
+  ctx.beginPath();
+  ctx.moveTo(tx, ty);
+  ctx.lineTo(px, py);
+  ctx.stroke();
+
+  // Tiny distant fuselage/headlight speck
+  const navColor: [number, number, number] = dir > 0 ? [61, 166, 107] : [217, 72, 72];
+  drawSoftHaloLight(ctx, px, py, 0.85, 3.2, navColor, 0.68 * vis);
+
+  // Faint periodic strobe blink on distant crossing aircraft
+  const strobePhase = ((clockSec * 1.0 + laneRand * 2.1) % 2.2 + 2.2) % 2.2;
+  if (strobePhase < 0.14) {
+    drawSoftHaloLight(ctx, px - dir * 1.2, py, 1.05, 5.2, [234, 238, 244], 0.72 * vis);
+  }
+  ctx.restore();
+}
+
 /* -------------------------------------------------------------------------- */
 /* Airport scenery primitives (terminal, ATC tower, GSE, lights, runway)      */
 /* -------------------------------------------------------------------------- */
@@ -1978,13 +2072,45 @@ function drawWingDynamicOverlays(
     );
   }
 
-  // Port navigation light (aviation red) + periodic crisp white strobe flash
-  const nightBoost = clamp(sky.starAlpha * 0.7 + 0.3, 0.3, 1);
-  drawLightDot(ctx, navX, navY + vibOffsetY, 1.9, [217, 83, 79], 0.78 * nightBoost, 2.2);
+  // Port navigation light (aviation crimson #D94848) with soft radial halo (zero shadowBlur)
+  const nightBoost = clamp(sky.starAlpha * 0.75 + 0.25, 0.25, 1);
+  const portCrimson: [number, number, number] = [217, 72, 72];
+  drawSoftHaloLight(ctx, navX, navY + vibOffsetY, 1.65, 8.5, portCrimson, 0.86 * nightBoost);
 
-  const strobeCycle = timeSec % 2.4;
-  if (strobeCycle < 0.08 || (strobeCycle > 0.16 && strobeCycle < 0.22)) {
-    drawLightDot(ctx, navX + 1.5, navY + vibOffsetY, 2.4, [234, 236, 239], 0.85 * nightBoost, 2.4);
+  // Subtle starboard-side green anti-collision reflection hint on distant leading fairing edge at night?
+  // No — keep wing optics strictly authentic: port wingtip = crimson nav + white double-blink strobe +
+  // faint red belly beacon pulse reflection under the wing root on dark nights.
+  if (sky.lightBoost > 0.62) {
+    const beaconCycle = timeSec % 1.65;
+    if (beaconCycle < 0.12) {
+      const beaconFade = Math.sin((beaconCycle / 0.12) * Math.PI);
+      const beaconNightAmt = clamp((sky.lightBoost - 0.62) / 0.38, 0, 1);
+      drawSoftHaloLight(
+        ctx,
+        w * 0.08,
+        h * 0.96 + vibOffsetY,
+        0,
+        Math.min(w, h) * 0.16,
+        portCrimson,
+        0.22 * beaconFade * beaconNightAmt
+      );
+    }
+  }
+
+  // Faint periodic double-blink white wingtip strobe (zero shadowBlur)
+  const strobeCycle = timeSec % 2.15;
+  const strobeOn =
+    strobeCycle < 0.07 || (strobeCycle > 0.15 && strobeCycle < 0.21);
+  if (strobeOn) {
+    drawSoftHaloLight(
+      ctx,
+      navX + 1.4,
+      navY + vibOffsetY,
+      2.0,
+      14.5,
+      [236, 239, 244],
+      0.78 * clamp(nightBoost + 0.12, 0.35, 1)
+    );
   }
 }
 
@@ -2004,6 +2130,9 @@ export function CabinWindow({
   paused = false,
   compact = false,
   ecoMode = true,
+  showTraffic = true,
+  weatherCloudDensity = 0.45,
+  weatherHazeDensity = 0.2,
   className = '',
 }: CabinWindowProps) {
   const frameRef = useRef<HTMLDivElement>(null);
@@ -2025,6 +2154,8 @@ export function CabinWindow({
   const [draggingShade, setDraggingShade] = useState(false);
 
   const clampedShade = clamp(shadeLevel, 0, 1);
+  const clampedCloudDensity = clamp(weatherCloudDensity, 0, 1);
+  const clampedHazeDensity = clamp(weatherHazeDensity, 0, 1);
   const isFullyShaded = clampedShade >= 0.995;
   const propsRef = useRef({
     aircraft,
@@ -2037,6 +2168,9 @@ export function CabinWindow({
     paused,
     compact,
     ecoMode,
+    showTraffic,
+    weatherCloudDensity: clampedCloudDensity,
+    weatherHazeDensity: clampedHazeDensity,
   });
   propsRef.current = {
     aircraft,
@@ -2049,6 +2183,9 @@ export function CabinWindow({
     paused,
     compact,
     ecoMode,
+    showTraffic,
+    weatherCloudDensity: clampedCloudDensity,
+    weatherHazeDensity: clampedHazeDensity,
   };
 
   function computeScrollSpeed(tel: FlightTelemetry, isPaused: boolean): number {
@@ -2108,6 +2245,10 @@ export function CabinWindow({
       tel.altitudeFt,
       p.aircraft.isSupersonic
     );
+    const cloudDensity = p.weatherCloudDensity;
+    const hazeDensity = p.weatherHazeDensity;
+    const cloudQ = Math.round(cloudDensity * 10);
+    const hazeQ = Math.round(hazeDensity * 10);
 
     const cruiseAlt = Math.max(10000, p.aircraft.cruiseAltitudeFt);
     const altFrac = clamp(tel.altitudeFt / cruiseAlt, 0, 1);
@@ -2150,8 +2291,8 @@ export function CabinWindow({
     }
     const horizonY = Math.round(h * horizonFrac);
 
-    // 1. Cached static sky gradient + sun/moon + stratosphere + horizon limb
-    const skyCacheKey = `${tw}x${th}|h${horizonY}|${p.timeOfDay}|s${solarBucket}|a${altBucket}|${p.aircraft.isSupersonic ? 1 : 0}`;
+    // 1. Cached static sky gradient + sun/moon + stratosphere + METAR haze band
+    const skyCacheKey = `${tw}x${th}|h${horizonY}|${p.timeOfDay}|s${solarBucket}|a${altBucket}|c${cloudQ}|z${hazeQ}|${p.aircraft.isSupersonic ? 1 : 0}`;
     let skyCache = skyCacheRef.current;
     if (!skyCache || skyCache.key !== skyCacheKey) {
       const off = skyCache?.canvas ?? document.createElement('canvas');
@@ -2164,11 +2305,12 @@ export function CabinWindow({
         sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         sctx.clearRect(0, 0, w, h);
 
-        // Atmospheric sky gradient
+        // Atmospheric sky gradient (subtly muted under heavy overcast)
+        const overcastMute = cloudDensity * 0.22;
         const skyGrad = sctx.createLinearGradient(0, 0, 0, horizonY + h * 0.05);
-        skyGrad.addColorStop(0, rgbStr(sky.zenith));
-        skyGrad.addColorStop(0.58, rgbStr(sky.mid));
-        skyGrad.addColorStop(1, rgbStr(sky.horizon));
+        skyGrad.addColorStop(0, lerpColor(sky.zenith, sky.cloudBase, overcastMute * 0.7));
+        skyGrad.addColorStop(0.58, lerpColor(sky.mid, sky.cloudBase, overcastMute));
+        skyGrad.addColorStop(1, lerpColor(sky.horizon, sky.cloudBase, overcastMute * 0.35));
         sctx.fillStyle = skyGrad;
         sctx.fillRect(0, 0, w, h);
 
@@ -2177,9 +2319,10 @@ export function CabinWindow({
           const sunX = w * 0.62;
           const sunY = horizonY + h * sky.sunY;
           const haloR = Math.min(w, h) * 0.34;
+          const sunAtten = 1 - cloudDensity * 0.35;
           const halo = sctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, haloR);
-          halo.addColorStop(0, rgbStr(sky.sunColor, sky.sunAlpha * 0.62));
-          halo.addColorStop(0.22, rgbStr(sky.sunColor, sky.sunAlpha * 0.2));
+          halo.addColorStop(0, rgbStr(sky.sunColor, sky.sunAlpha * 0.62 * sunAtten));
+          halo.addColorStop(0.22, rgbStr(sky.sunColor, sky.sunAlpha * 0.2 * sunAtten));
           halo.addColorStop(1, 'rgba(245,197,66,0)');
           sctx.fillStyle = halo;
           sctx.beginPath();
@@ -2188,7 +2331,7 @@ export function CabinWindow({
 
           sctx.beginPath();
           sctx.arc(sunX, sunY, Math.max(6, Math.min(w, h) * 0.028), 0, Math.PI * 2);
-          sctx.fillStyle = rgbStr(sky.sunColor, sky.sunAlpha);
+          sctx.fillStyle = rgbStr(sky.sunColor, sky.sunAlpha * sunAtten);
           sctx.fill();
         }
 
@@ -2198,7 +2341,7 @@ export function CabinWindow({
           const mr = Math.max(6, Math.min(w, h) * 0.026);
           sctx.beginPath();
           sctx.arc(moonX, moonY, mr, 0, Math.PI * 2);
-          sctx.fillStyle = rgbStr([216, 222, 232], sky.moonAlpha);
+          sctx.fillStyle = rgbStr([216, 222, 232], sky.moonAlpha * (1 - cloudDensity * 0.28));
           sctx.fill();
           sctx.beginPath();
           sctx.arc(moonX - mr * 0.36, moonY - mr * 0.14, mr * 0.88, 0, Math.PI * 2);
@@ -2222,12 +2365,24 @@ export function CabinWindow({
         sctx.fillStyle = groundGrad;
         sctx.fill();
 
+        // METAR-driven matte atmospheric haze band straddling the horizon
+        const hazeAlpha = 0.08 + hazeDensity * 0.34;
+        const hazeUp = h * (0.04 + hazeDensity * 0.11);
+        const hazeDown = h * (0.03 + hazeDensity * 0.08);
+        const hazeBand = sctx.createLinearGradient(0, horizonY - hazeUp, 0, horizonY + hazeDown);
+        const hazeColor = lerpRgb(sky.horizon, sky.cloudTop, 0.35);
+        hazeBand.addColorStop(0, rgbStr(hazeColor, 0));
+        hazeBand.addColorStop(0.55, rgbStr(hazeColor, hazeAlpha));
+        hazeBand.addColorStop(1, rgbStr(hazeColor, 0));
+        sctx.fillStyle = hazeBand;
+        sctx.fillRect(0, horizonY - hazeUp, w, hazeUp + hazeDown);
+
         // Crisp horizon atmospheric haze limb
         sctx.beginPath();
         sctx.moveTo(0, horizonY + curvatureDrop);
         sctx.quadraticCurveTo(w * 0.5, horizonY - curvatureDrop, w, horizonY + curvatureDrop);
         sctx.strokeStyle = lerpColor(sky.horizon, sky.edgeTint, 0.35);
-        sctx.globalAlpha = 0.34;
+        sctx.globalAlpha = clamp(0.28 + hazeDensity * 0.22, 0.2, 0.52);
         sctx.lineWidth = 1.5;
         sctx.stroke();
         sctx.globalAlpha = 1;
@@ -2240,17 +2395,46 @@ export function CabinWindow({
 
     // 2. Twinkling stars (night / twilight / high altitude)
     if (sky.starAlpha > 0.02) {
+      const starWeatherFade = 1 - cloudDensity * 0.45;
       for (let i = 0; i < STARS.length; i++) {
         const s = STARS[i];
         const sx = s.x * w;
         const sy = s.y * horizonY * 1.12;
         const twinkle = 0.72 + 0.28 * Math.sin(simTimeSec * s.speed + s.phase);
         const alpha =
-          s.baseAlpha * sky.starAlpha * twinkle * (1 - clamp((sy / horizonY) * 0.65, 0, 0.85));
+          s.baseAlpha *
+          sky.starAlpha *
+          starWeatherFade *
+          twinkle *
+          (1 - clamp((sy / horizonY) * 0.65, 0, 0.85));
         if (alpha < 0.03) continue;
         ctx.fillStyle = `rgba(234,236,239,${alpha.toFixed(2)})`;
         ctx.fillRect(sx, sy, s.r, s.r);
       }
+    }
+
+    // 3. Occasional distant high-altitude crossing contrail / strobe on cruise horizon
+    if (
+      p.showTraffic &&
+      tel.phase === 'CRUISE' &&
+      (p.viewMode === 'wing' || p.viewMode === 'horizon' || p.viewMode === 'split')
+    ) {
+      const routeSeed =
+        p.origin.iata.charCodeAt(0) +
+        p.destination.iata.charCodeAt(Math.min(1, p.destination.iata.length - 1));
+      const trafficClockSec = p.ecoMode
+        ? Math.floor(Date.now() / ECO_STATIC_INTERVAL_MS) * (ECO_STATIC_INTERVAL_MS / 1000)
+        : simTimeSec;
+      drawDistantCruiseTraffic(
+        ctx,
+        w,
+        h,
+        horizonY,
+        sky,
+        trafficClockSec,
+        cloudDensity,
+        routeSeed
+      );
     }
 
     // 5. Phase-accurate layered parallax clouds behind airport during ground / above below during cruise
@@ -2273,17 +2457,22 @@ export function CabinWindow({
       : lerp(horizonY - h * 0.18, horizonY + h * 0.02, clamp(altFrac * 1.15, 0, 1));
     const cloudBandHeight = isGroundAirportVisible ? h * 0.26 : lerp(h * 0.18, h * 0.44, altFrac);
 
+    const cloudDensityOpacity = lerp(0.42, 1.38, cloudDensity);
+    const cloudThicknessMul = lerp(0.74, 1.34, cloudDensity);
+    const cloudWidthMul = lerp(0.86, 1.22, cloudDensity);
+
     for (let i = 0; i < CLOUDS.length; i++) {
       const c = CLOUDS[i];
       if (isGroundAirportVisible && c.layer === 2 && tel.phase !== 'TAKEOFF_CLIMB') continue;
+      if (cloudDensity < 0.18 && c.layer === 1 && i % 2 === 1) continue;
       const layerSpeed = cloudSpeedBase * (c.layer === 0 ? 0.45 : c.layer === 1 ? 0.9 : 1.55);
       const wrapW = 1.4;
       const cx = ((((c.x - simTimeSec * layerSpeed) % wrapW) + wrapW) % wrapW - 0.2) * w;
       const cy = cloudBandTop + c.y * cloudBandHeight;
-      const rx = c.w * w * 0.5;
-      const ry = c.h * h * 0.5;
+      const rx = c.w * w * 0.5 * cloudWidthMul;
+      const ry = c.h * h * 0.5 * cloudThicknessMul;
 
-      const alphaBase =
+      const baseLayerAlpha =
         tel.phase === 'BOARDING' || tel.phase === 'ARRIVED'
           ? 0.28
           : c.layer === 0
@@ -2291,6 +2480,7 @@ export function CabinWindow({
             : c.layer === 1
               ? 0.55
               : 0.72;
+      const alphaBase = clamp(baseLayerAlpha * cloudDensityOpacity, 0.12, 0.9);
 
       const puffGrad = ctx.createLinearGradient(cx, cy - ry, cx, cy + ry);
       puffGrad.addColorStop(
@@ -2391,12 +2581,17 @@ export function CabinWindow({
 
     // 7. Soft foreground cloud deck wispy pass during high-altitude cruise / climb / descent
     if (!isGroundAirportVisible || (tel.phase === 'TAKEOFF_CLIMB' && tel.phaseProgress > 0.42)) {
-      const deckAlpha =
+      const baseDeckAlpha =
         tel.phase === 'CRUISE'
           ? 0.24
           : tel.phase === 'TAKEOFF_CLIMB'
             ? smoothstep(0.42, 0.82, tel.phaseProgress) * 0.22
             : 0.14;
+      const deckAlpha = clamp(
+        baseDeckAlpha * lerp(0.5, 1.45, cloudDensity) + hazeDensity * 0.16,
+        0,
+        0.58
+      );
       if (deckAlpha > 0.02) {
         const hazeGrad = ctx.createLinearGradient(0, horizonY - h * 0.02, 0, horizonY + h * 0.14);
         hazeGrad.addColorStop(0, rgbStr(sky.cloudTop, deckAlpha * 0.6));
@@ -2617,6 +2812,9 @@ export function CabinWindow({
     destination.iata,
     isFullyShaded,
     ecoMode,
+    showTraffic,
+    Math.round(clampedCloudDensity * 10),
+    Math.round(clampedHazeDensity * 10),
   ]);
 
   // Interactive shade calculation from vertical pointer position inside frame
@@ -2705,14 +2903,33 @@ export function CabinWindow({
   }
 
   const shadePct = Math.round(clampedShade * 100);
-  // Subtle ambient dimming of the cabin surround as shade closes (0..0.48 alpha)
-  const ambientDimOpacity = (clampedShade * 0.48).toFixed(2);
+  // Compute night takeoff/landing cabin dimming (matte surround + bezel trim)
+  const localHourForDim = timeOfDay === 'auto' ? getLocalSolarHour(telemetry.position.lon) : 0;
+  const currentSkyBoost = resolveSkyPalette(
+    timeOfDay,
+    localHourForDim,
+    telemetry.altitudeFt,
+    aircraft.isSupersonic
+  ).lightBoost;
+  const nightFactor = clamp((currentSkyBoost - 0.42) / 0.58, 0, 1);
+  const isLowNightDimPhase =
+    telemetry.phase === 'TAXI' ||
+    telemetry.phase === 'LANDING' ||
+    (telemetry.phase === 'TAKEOFF_CLIMB' && telemetry.altitudeFt < 10_000) ||
+    (telemetry.phase === 'DESCENT' && telemetry.altitudeFt < 10_000);
+  const isNightCabinDim = isLowNightDimPhase && nightFactor > 0.35;
+  const nightDimBoost = isNightCabinDim
+    ? lerp(0.18, 0.36, clamp((nightFactor - 0.35) / 0.65, 0, 1))
+    : 0;
+  // Subtle ambient dimming of the cabin surround as shade closes or cabin dims for night Ops
+  const ambientDimOpacity = clamp(clampedShade * 0.48 + nightDimBoost, 0, 0.82).toFixed(2);
 
   const rootClasses = [
     'ff-window',
     `ff-window--${viewMode}`,
     compact ? 'ff-window--compact' : '',
     draggingShade ? 'ff-window--dragging-shade' : '',
+    isNightCabinDim ? 'ff-window--night-dim' : '',
     className,
   ]
     .filter(Boolean)
@@ -2728,6 +2945,7 @@ export function CabinWindow({
         />
 
         <div class="ff-window__bezel">
+          <div class="ff-window__night-trim" aria-hidden="true" />
           <div
             ref={frameRef}
             class="ff-window__frame"

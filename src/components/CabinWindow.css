@@ -41,13 +41,13 @@
   );
 }
 
-/* Matte ambient light tint driven by shade opening (flat opacity shift, no blur) */
+/* Matte ambient light tint driven by shade opening & night takeoff/landing dimming */
 .ff-window__ambient-dim {
   position: absolute;
   inset: 0;
-  background-color: #07080a;
+  background-color: #06070a;
   pointer-events: none;
-  transition: opacity var(--dur-normal) var(--ease-instrument);
+  transition: opacity 900ms var(--ease-instrument);
 }
 
 /* Outer cabin window bezel — classic rounded 4:3 aircraft squircle, never squashed or clipped */
@@ -66,6 +66,37 @@
   align-items: stretch;
   justify-content: stretch;
   z-index: 1;
+  transition:
+    background-color 900ms var(--ease-instrument),
+    border-color 900ms var(--ease-instrument);
+}
+
+/* Night takeoff/landing interior cabin dimming (strictly matte, zero blur/shadow) */
+.ff-window__night-trim {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(160deg, #0b0d12 0%, #07090d 55%, #050608 100%);
+  border: 1px solid #171b23;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 900ms var(--ease-instrument);
+}
+
+.ff-window--night-dim .ff-window__night-trim {
+  opacity: 0.62;
+}
+
+.ff-window--night-dim .ff-window__bezel {
+  border-color: #191d26;
+}
+
+.ff-window--night-dim .ff-window__frame {
+  border-color: #161a22;
+}
+
+.ff-window--night-dim .ff-window__glass-rim {
+  border-color: rgba(234, 236, 239, 0.04);
 }
 
 .ff-window--compact .ff-window__bezel {

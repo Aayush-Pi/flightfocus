@@ -1,5 +1,7 @@
 import type { ComponentChildren } from 'preact';
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
+import { getAtcCallout } from '../engine/atcTicker';
+import { getSimulatedMetar } from '../engine/metarSim';
 import {
   getFullscreenState,
   subscribeFullscreenChange,
@@ -188,6 +190,27 @@ function AudioIcon({ enabled }: { enabled: boolean }) {
   );
 }
 
+function SeatBeltIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="2" y="5.5" width="4.5" height="5" stroke="currentColor" strokeWidth="1.3" />
+      <rect x="9.5" y="5.5" width="4.5" height="5" stroke="currentColor" strokeWidth="1.3" />
+      <path d="M6.5 8H9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
+    </svg>
+  );
+}
+
+function TrafficIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M8 2L9.1 6.3L13.5 8.5V9.6L9.1 8.4V12L10.7 13.2V14L8 13.3L5.3 14V13.2L6.9 12V8.4L2.5 9.6V8.5L6.9 6.3L8 2Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
 function FullscreenIcon({ active }: { active: boolean }) {
   return (
     <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -226,11 +249,65 @@ export function InFlightHUD({
   const [abortModalOpen, setAbortModalOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [metarOverride, setMetarOverride] = useState<'auto' | 'dep' | 'arr'>('auto');
   const [arrivalNotes, setArrivalNotes] = useState(flight.plan.notes ?? '');
 
   const isArrived = telemetry.phase === 'ARRIVED' || flight.status === 'arrived';
   const isPaused = flight.status === 'paused' && !isArrived;
   const viewMode = settings.lastWindowMode;
+
+  const isSeatBeltLit =
+    telemetry.phase === 'BOARDING' ||
+    telemetry.phase === 'TAXI' ||
+    telemetry.phase === 'TAKEOFF_CLIMB' ||
+    telemetry.phase === 'DESCENT' ||
+    telemetry.phase === 'LANDING';
+
+  // Reset manual DEP/ARR toggle when booking/changing route
+  useEffect(() => {
+    setMetarOverride('auto');
+  }, [origin.iata, destination.iata]);
+
+  const utcHourBucketMs = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+  const originMetar = useMemo(
+    () => getSimulatedMetar(origin, utcHourBucketMs),
+    [origin.iata, utcHourBucketMs]
+  );
+  const destMetar = useMemo(
+    () => getSimulatedMetar(destination, utcHourBucketMs),
+    [destination.iata, utcHourBucketMs]
+  );
+
+  const autoMetarTarget: 'dep' | 'arr' =
+    telemetry.phase === 'BOARDING' ||
+    telemetry.phase === 'TAXI' ||
+    telemetry.phase === 'TAKEOFF_CLIMB'
+      ? 'dep'
+      : 'arr';
+  const activeMetarTarget = metarOverride === 'auto' ? autoMetarTarget : metarOverride;
+  const activeMetar = activeMetarTarget === 'dep' ? originMetar : destMetar;
+
+  const atcCallout = useMemo(
+    () =>
+      getAtcCallout({
+        origin,
+        destination,
+        aircraft,
+        flightNumber: flight.plan.flightNumber,
+        telemetry,
+        gate: flight.plan.gate,
+      }),
+    [
+      origin,
+      destination,
+      aircraft,
+      flight.plan.flightNumber,
+      flight.plan.gate,
+      telemetry.phase,
+      Math.floor(telemetry.phaseProgress * 20),
+      Math.round(telemetry.altitudeFt / 1000),
+    ]
+  );
 
   useEffect(() => {
     let active = true;
@@ -335,6 +412,15 @@ export function InFlightHUD({
       ? `${Math.round(telemetry.groundSpeedKts)} kts`
       : `${Math.round(telemetry.groundSpeedKmh)} km/h`;
 
+  const roundedWindKts = Math.round(telemetry.windComponentKts);
+  const windCue =
+    roundedWindKts === 0
+      ? 'CALM'
+      : roundedWindKts > 0
+        ? `+${roundedWindKts} TW`
+        : `${roundedWindKts} HW`;
+  const tasSubDisplay = `TAS ${Math.round(telemetry.trueAirspeedKts)} · ${windCue}`;
+
   const altDisplay = `${Math.round(telemetry.altitudeFt).toLocaleString()} ft`;
   const progressPct = Math.max(0, Math.min(100, telemetry.progress * 100));
 
@@ -376,6 +462,14 @@ export function InFlightHUD({
             >
               {isPaused ? 'HOLD' : PHASE_LABELS[telemetry.phase]}
             </span>
+            <span
+              class={`hud-seatbelt hud-seatbelt--mobile mono ${isSeatBeltLit ? 'is-lit' : 'is-off'}`}
+              title={isSeatBeltLit ? 'Fasten Seat Belt sign ON' : 'Fasten Seat Belt sign OFF'}
+              aria-label={`Seat belt sign ${isSeatBeltLit ? 'on' : 'off'}`}
+            >
+              <SeatBeltIcon />
+              <span>BELT</span>
+            </span>
           </div>
           <div class="hud-badges">
             <span class="hud-chip mono">{flight.plan.flightNumber}</span>
@@ -387,6 +481,14 @@ export function InFlightHUD({
               }`}
             >
               {isPaused ? 'HOLD · PAUSED' : PHASE_LABELS[telemetry.phase]}
+            </span>
+            <span
+              class={`hud-seatbelt hud-seatbelt--desktop mono ${isSeatBeltLit ? 'is-lit' : 'is-off'}`}
+              title={isSeatBeltLit ? 'Fasten Seat Belt sign ON' : 'Fasten Seat Belt sign OFF'}
+              aria-label={`Seat belt sign ${isSeatBeltLit ? 'on' : 'off'}`}
+            >
+              <SeatBeltIcon />
+              <span>SEAT BELT</span>
             </span>
           </div>
         </div>
@@ -401,9 +503,10 @@ export function InFlightHUD({
             <span class="label-board">Alt</span>
             <span class="hud-metric-val mono">{altDisplay}</span>
           </div>
-          <div class="hud-metric">
-            <span class="label-board">Speed</span>
+          <div class="hud-metric hud-metric--speed">
+            <span class="label-board">GS</span>
             <span class="hud-metric-val mono">{speedDisplay}</span>
+            <span class="hud-metric-sub mono">{tasSubDisplay}</span>
           </div>
           <div class="hud-metric">
             <span class="label-board">Dist</span>
@@ -426,6 +529,38 @@ export function InFlightHUD({
         aria-valuenow={Math.round(progressPct)}
       >
         <div class="hud-progress-fill" style={{ width: `${progressPct.toFixed(2)}%` }} />
+      </div>
+
+      {/* Single-Line ATC Radio & METAR Strip */}
+      <div class="hud-comms-strip" aria-label="ATC radio and weather">
+        <div class="hud-atc-line" title={atcCallout.fullLine}>
+          <span
+            class={`hud-atc-dot ${isPaused || isArrived ? 'is-idle' : 'is-live'}`}
+            aria-hidden="true"
+          />
+          <span class="hud-atc-freq mono">{atcCallout.frequency}</span>
+          <span class="hud-atc-msg mono">
+            {atcCallout.station} · {atcCallout.message}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          class="hud-metar-badge mono"
+          title={`${activeMetar.raw} (click to toggle ${activeMetarTarget === 'dep' ? 'ARR' : 'DEP'})`}
+          aria-label={`Weather for ${activeMetar.iata}, ${activeMetar.condition}. Click to switch airport`}
+          onClick={() =>
+            setMetarOverride(activeMetarTarget === 'dep' ? 'arr' : 'dep')
+          }
+        >
+          <span class="hud-metar-role">{activeMetarTarget === 'dep' ? 'DEP' : 'ARR'}</span>
+          <span
+            class={`hud-metar-cond is-${activeMetar.condition.toLowerCase()}`}
+          >
+            {activeMetar.condition}
+          </span>
+          <span class="hud-metar-raw">{activeMetar.raw}</span>
+        </button>
       </div>
 
       {/* MAIN VIEWPORT STAGE */}
@@ -791,7 +926,18 @@ export function InFlightHUD({
                 onClick={toggleFullscreen}
               >
                 <FullscreenIcon active={isFullscreen} />
-                <span>{isFullscreen ? 'EXIT FULL' : 'FULL'}</span>
+                <span>{isFullscreen ? 'EXIT' : 'FULL'}</span>
+              </button>
+
+              <button
+                type="button"
+                class={`hud-eco-btn hud-drawer-sys-btn mono ${settings.showTraffic ? 'is-active' : ''}`}
+                aria-label={settings.showTraffic ? 'Hide ambient traffic' : 'Show ambient traffic'}
+                aria-pressed={settings.showTraffic}
+                onClick={() => onUpdateSettings({ showTraffic: !settings.showTraffic })}
+              >
+                <TrafficIcon />
+                <span>TRAFFIC</span>
               </button>
             </div>
           </div>
