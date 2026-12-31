@@ -1,6 +1,6 @@
 import type { Aircraft, Airport, AtcCallout, FlightTelemetry } from '../types';
 import { getActiveRunwayHeading, initialBearingDeg, kmToNm } from './flightMath';
-import { getSimulatedMetar } from './metarSim';
+import { getSimulatedMetar, isLateNightLocalTime } from './metarSim';
 
 export interface AtcCalloutInput {
   origin: Airport;
@@ -9,7 +9,12 @@ export interface AtcCalloutInput {
   flightNumber: string;
   telemetry: FlightTelemetry;
   gate?: string;
+  durationMin?: number;
+  startedAtMs?: number;
 }
+
+const F1_DURATIONS = new Set([16, 44, 55]);
+const F1_AIRPORTS = new Set(['MXP', 'NCE']);
 
 const GATE_CONCOURSES = ['A', 'B', 'C', 'D', 'E'] as const;
 
@@ -119,6 +124,14 @@ export function getAtcCallout(input: AtcCalloutInput): AtcCallout {
   const initialClimbFt = Math.min(cruiseAltFt, 6000);
   const p = telemetry.phaseProgress;
 
+  const isF1Route =
+    F1_AIRPORTS.has(origin.iata.toUpperCase()) ||
+    F1_AIRPORTS.has(destination.iata.toUpperCase());
+  const isF1Trigger =
+    isF1Route || (input.durationMin !== undefined && F1_DURATIONS.has(Math.round(input.durationMin)));
+  const isLateNightShift =
+    input.startedAtMs !== undefined && isLateNightLocalTime(input.startedAtMs);
+
   switch (telemetry.phase) {
     case 'BOARDING': {
       if (p < 0.5) {
@@ -177,6 +190,22 @@ export function getAtcCallout(input: AtcCalloutInput): AtcCallout {
 
     case 'CRUISE': {
       const centerCity = telemetry.progress < 0.5 ? originCity : destCity;
+      // Subtle F1 race-control radio slip on MXP/NCE or 16/44/55m sessions
+      if (isF1Trigger && p >= 0.44 && p < 0.62) {
+        return buildCallout(
+          'MONZA CTR',
+          '132.45',
+          `Copy, we are checking — maintain ${cruiseFl}`,
+        );
+      }
+      // Quiet late-night shift sector callout (02:00–05:30 local start)
+      if (isLateNightShift && p >= 0.18 && p < 0.36) {
+        return buildCallout(
+          `${centerCity} CTR`,
+          '132.45',
+          'Late-night sector, clear air ahead',
+        );
+      }
       if (p < 0.34) {
         const speedCall = formatSpeedCheck(aircraft, telemetry.trueAirspeedKts);
         return buildCallout(
@@ -204,6 +233,13 @@ export function getAtcCallout(input: AtcCalloutInput): AtcCallout {
     }
 
     case 'DESCENT': {
+      if (isF1Trigger && p >= 0.56) {
+        return buildCallout(
+          'MONACO APP',
+          '124.20',
+          'Smooth operator, cleared ILS 22L',
+        );
+      }
       if (p < 0.42) {
         return buildCallout(
           `${destCity} CTR`,

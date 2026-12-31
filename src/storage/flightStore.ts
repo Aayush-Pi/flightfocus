@@ -135,6 +135,7 @@ function normalizeSession(raw: unknown): FlightSession | null {
     ? Math.max(0, r.distanceNm)
     : Math.round(distanceKm * 0.539957);
   const gate = normalizeGate(r.gate);
+  const registration = normalizeGate(r.registration);
 
   return {
     id: r.id.trim(),
@@ -154,6 +155,7 @@ function normalizeSession(raw: unknown): FlightSession | null {
     distanceNm,
     seat: typeof r.seat === 'string' && r.seat.trim() ? r.seat.trim().toUpperCase() : '12A',
     ...(gate ? { gate } : {}),
+    ...(registration ? { registration } : {}),
     intentTag:
       typeof r.intentTag === 'string' && r.intentTag.trim() ? r.intentTag.trim() : 'Deep Work',
     notes: typeof r.notes === 'string' ? r.notes : '',
@@ -249,6 +251,7 @@ function normalizeActiveFlight(raw: unknown): ActiveFlightState | null {
   }
 
   const gate = normalizeGate(plan.gate);
+  const registration = normalizeGate(plan.registration);
   const cleanPlan: ActiveFlightState['plan'] = {
     originIata: plan.originIata.trim().toUpperCase(),
     destinationIata: plan.destinationIata.trim().toUpperCase(),
@@ -256,6 +259,7 @@ function normalizeActiveFlight(raw: unknown): ActiveFlightState | null {
     durationMin: isValidNumber(plan.durationMin) ? Math.max(1, plan.durationMin) : 25,
     seat: typeof plan.seat === 'string' && plan.seat.trim() ? plan.seat.trim().toUpperCase() : '12A',
     ...(gate ? { gate } : {}),
+    ...(registration ? { registration } : {}),
     intentTag:
       typeof plan.intentTag === 'string' && plan.intentTag.trim()
         ? plan.intentTag.trim()

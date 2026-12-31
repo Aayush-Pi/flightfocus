@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { getFleetRegistration } from '../engine/registration';
 import type {
   Aircraft,
   Airport,
@@ -420,6 +421,11 @@ export function BookFlight({
   const [gateDraft, setGateDraft] = useState('');
   const gateCancelRef = useRef(false);
 
+  // Exact duration entry state (lets users type 16m / 44m / any 5–180m directly)
+  const [editingDuration, setEditingDuration] = useState(false);
+  const [durationDraft, setDurationDraft] = useState('');
+  const durationCancelRef = useRef(false);
+
   // Boarding pass tear & stamp interaction state
   const [tearProgress, setTearProgress] = useState(0); // 0..1
   const [isDraggingTear, setIsDraggingTear] = useState(false);
@@ -536,6 +542,11 @@ export function BookFlight({
     if (!origin || !destination) return 'FF 101';
     return generateFlightNumber(origin.iata, destination.iata);
   }, [origin, destination, generateFlightNumber]);
+
+  const registration = useMemo(() => {
+    if (!aircraft || !origin) return '';
+    return getFleetRegistration(aircraft.id, origin.country);
+  }, [aircraft, origin]);
 
   const gate = useMemo(() => {
     if (gateOverride) return gateOverride;
@@ -713,6 +724,23 @@ export function BookFlight({
     setGateRollOffset((n) => n + 1);
   };
 
+  const handleSaveDuration = () => {
+    if (durationCancelRef.current) {
+      durationCancelRef.current = false;
+      setEditingDuration(false);
+      setDurationDraft('');
+      return;
+    }
+    const parsed = Number.parseInt(durationDraft.trim(), 10);
+    if (Number.isFinite(parsed)) {
+      const clamped = Math.max(MIN_DURATION, Math.min(MAX_DURATION, parsed));
+      setDurationMin(clamped);
+      onUpdateSettings({ defaultDurationMin: clamped });
+    }
+    setEditingDuration(false);
+    setDurationDraft('');
+  };
+
   const triggerDepart = () => {
     if (!canDepart || isBoarding || !origin || !destination || !aircraft) return;
     setIsBoarding(true);
@@ -728,6 +756,7 @@ export function BookFlight({
       gate,
       intentTag,
       flightNumber,
+      registration,
     };
 
     const reducedMotion =
@@ -995,8 +1024,53 @@ export function BookFlight({
               <div class="bf-duration-title-group">
                 <span class="label-board">02 · Duration</span>
                 <div class="bf-duration-readout">
-                  <span class="bf-duration-value mono">{durationMin}m</span>
-                  {durationMin >= 60 && (
+                  {editingDuration ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleSaveDuration();
+                      }}
+                    >
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        class="bf-gate-input mono"
+                        style={{ width: '54px', textAlign: 'left' }}
+                        value={durationDraft}
+                        maxLength={3}
+                        autoFocus
+                        aria-label="Custom focus duration in minutes (5 to 180)"
+                        onInput={(e) =>
+                          setDurationDraft(
+                            (e.currentTarget as HTMLInputElement).value.replace(/[^0-9]/g, ''),
+                          )
+                        }
+                        onBlur={handleSaveDuration}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            durationCancelRef.current = true;
+                            setEditingDuration(false);
+                            setDurationDraft('');
+                          }
+                        }}
+                      />
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      class="bf-duration-value mono"
+                      style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+                      title="Click to enter exact minutes (5–180)"
+                      onClick={() => {
+                        setDurationDraft(String(durationMin));
+                        durationCancelRef.current = false;
+                        setEditingDuration(true);
+                      }}
+                    >
+                      {durationMin}m
+                    </button>
+                  )}
+                  {durationMin >= 60 && !editingDuration && (
                     <span class="bf-duration-human mono">
                       ({formatDurationHuman(durationMin)})
                     </span>
@@ -1372,7 +1446,10 @@ export function BookFlight({
 
                 <div class="bf-pass-field">
                   <span class="label-board">AIRCRAFT</span>
-                  <span class="bf-pass-val">{aircraft?.shortName ?? '--'}</span>
+                  <span class="bf-pass-val">
+                    {aircraft?.shortName ?? '--'}
+                    {registration ? ` · ${registration}` : ''}
+                  </span>
                 </div>
 
                 <div class="bf-pass-field">

@@ -2,6 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
 import { getAtcCallout } from '../engine/atcTicker';
 import { getSimulatedMetar } from '../engine/metarSim';
+import { getFleetRegistration } from '../engine/registration';
 import {
   getFullscreenState,
   subscribeFullscreenChange,
@@ -283,12 +284,17 @@ export function InFlightHUD({
 
   const utcHourBucketMs = Math.floor(Date.now() / 3_600_000) * 3_600_000;
   const originMetar = useMemo(
-    () => getSimulatedMetar(origin, utcHourBucketMs),
-    [origin.iata, utcHourBucketMs]
+    () => getSimulatedMetar(origin, utcHourBucketMs, flight.startedAt),
+    [origin.iata, utcHourBucketMs, flight.startedAt]
   );
   const destMetar = useMemo(
-    () => getSimulatedMetar(destination, utcHourBucketMs),
-    [destination.iata, utcHourBucketMs]
+    () => getSimulatedMetar(destination, utcHourBucketMs, flight.startedAt),
+    [destination.iata, utcHourBucketMs, flight.startedAt]
+  );
+
+  const tailRegistration = useMemo(
+    () => flight.plan.registration?.trim() || getFleetRegistration(aircraft.id, origin.country),
+    [flight.plan.registration, aircraft.id, origin.country]
   );
 
   const autoMetarTarget: 'dep' | 'arr' =
@@ -309,6 +315,8 @@ export function InFlightHUD({
         flightNumber: flight.plan.flightNumber,
         telemetry,
         gate: flight.plan.gate,
+        durationMin: flight.plan.durationMin,
+        startedAtMs: flight.startedAt,
       }),
     [
       origin,
@@ -316,6 +324,8 @@ export function InFlightHUD({
       aircraft,
       flight.plan.flightNumber,
       flight.plan.gate,
+      flight.plan.durationMin,
+      flight.startedAt,
       telemetry.phase,
       Math.floor(telemetry.phaseProgress * 20),
       Math.round(telemetry.altitudeFt / 1000),
@@ -486,6 +496,9 @@ export function InFlightHUD({
           </div>
           <div class="hud-badges">
             <span class="hud-chip mono">{flight.plan.flightNumber}</span>
+            <span class="hud-chip mono">
+              {aircraft.shortName} · {tailRegistration}
+            </span>
             <span class="hud-chip mono">SEAT {flight.plan.seat}</span>
             <span class="hud-chip">{flight.plan.intentTag}</span>
             <span
@@ -544,8 +557,8 @@ export function InFlightHUD({
         <div class="hud-progress-fill" style={{ width: `${progressPct.toFixed(2)}%` }} />
       </div>
 
-      {/* Single-Line ATC Radio & METAR Strip */}
-      <div class="hud-comms-strip" aria-label="ATC radio and weather">
+      {/* Single-Line ATC Radio, Next Waypoint & METAR Strip */}
+      <div class="hud-comms-strip" aria-label="ATC radio, active waypoint, and weather">
         <div class="hud-atc-line" title={atcCallout.fullLine}>
           <span
             class={`hud-atc-dot ${isPaused || isArrived ? 'is-idle' : 'is-live'}`}
@@ -557,23 +570,43 @@ export function InFlightHUD({
           </span>
         </div>
 
-        <button
-          type="button"
-          class="hud-metar-badge mono"
-          title={`${activeMetar.raw} (click to toggle ${activeMetarTarget === 'dep' ? 'ARR' : 'DEP'})`}
-          aria-label={`Weather for ${activeMetar.iata}, ${activeMetar.condition}. Click to switch airport`}
-          onClick={() =>
-            setMetarOverride(activeMetarTarget === 'dep' ? 'arr' : 'dep')
-          }
-        >
-          <span class="hud-metar-role">{activeMetarTarget === 'dep' ? 'DEP' : 'ARR'}</span>
-          <span
-            class={`hud-metar-cond is-${activeMetar.condition.toLowerCase()}`}
+        <div class="hud-comms-right">
+          {telemetry.nextWaypointCode && (
+            <span
+              class="hud-wpt-badge mono"
+              title={`Next waypoint ${telemetry.nextWaypointCode}${
+                telemetry.nextWaypointDistNm !== null ? ` (${telemetry.nextWaypointDistNm} NM)` : ''
+              }${telemetry.activeAirway ? ` via ${telemetry.activeAirway}` : ''}`}
+            >
+              <span class="hud-wpt-label">NEXT WPT:</span>
+              <span class="hud-wpt-code">{telemetry.nextWaypointCode}</span>
+              {telemetry.nextWaypointDistNm !== null && (
+                <span class="hud-wpt-dist">· {telemetry.nextWaypointDistNm} NM</span>
+              )}
+              {telemetry.activeAirway && (
+                <span class="hud-wpt-via">· VIA {telemetry.activeAirway}</span>
+              )}
+            </span>
+          )}
+
+          <button
+            type="button"
+            class="hud-metar-badge mono"
+            title={`${activeMetar.raw} (click to toggle ${activeMetarTarget === 'dep' ? 'ARR' : 'DEP'})`}
+            aria-label={`Weather for ${activeMetar.iata}, ${activeMetar.condition}. Click to switch airport`}
+            onClick={() =>
+              setMetarOverride(activeMetarTarget === 'dep' ? 'arr' : 'dep')
+            }
           >
-            {activeMetar.condition}
-          </span>
-          <span class="hud-metar-raw">{activeMetar.raw}</span>
-        </button>
+            <span class="hud-metar-role">{activeMetarTarget === 'dep' ? 'DEP' : 'ARR'}</span>
+            <span
+              class={`hud-metar-cond is-${activeMetar.condition.toLowerCase()}`}
+            >
+              {activeMetar.condition}
+            </span>
+            <span class="hud-metar-raw">{activeMetar.raw}</span>
+          </button>
+        </div>
       </div>
 
       {/* MAIN VIEWPORT STAGE */}
@@ -1090,7 +1123,9 @@ export function InFlightHUD({
                 </div>
                 <div class="hud-arrival-stat">
                   <span class="label-board">Aircraft</span>
-                  <span class="hud-arrival-val">{aircraft.shortName}</span>
+                  <span class="hud-arrival-val">
+                    {aircraft.shortName} · <span class="mono">{tailRegistration}</span>
+                  </span>
                 </div>
               </div>
 

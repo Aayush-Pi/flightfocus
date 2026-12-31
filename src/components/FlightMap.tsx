@@ -125,6 +125,7 @@ const OFFLINE_FALLBACK_STYLE: StyleSpecification = {
 const SRC_COMPLETED = 'ff-route-completed';
 const SRC_REMAINING = 'ff-route-remaining';
 const SRC_RUNWAYS = 'ff-runways';
+const SRC_WAYPOINTS = 'ff-waypoints';
 const SRC_HISTORY_ROUTES = 'ff-history-routes';
 const SRC_HISTORY_AIRPORTS = 'ff-history-airports';
 
@@ -133,6 +134,10 @@ const LYR_HISTORY_AIRPORTS = 'ff-layer-history-airports';
 const LYR_REMAINING = 'ff-layer-route-remaining';
 const LYR_COMPLETED = 'ff-layer-route-completed';
 const LYR_RUNWAYS = 'ff-layer-runways';
+const LYR_WAYPOINTS_ICON = 'ff-layer-waypoints-icon';
+const LYR_WAYPOINTS_LABEL = 'ff-layer-waypoints-label';
+
+const IMG_WAYPOINT_TRI = 'ff-wpt-tri';
 
 const EMPTY_FEATURE_COLLECTION = {
   type: 'FeatureCollection' as const,
@@ -333,6 +338,44 @@ function polishBaseStyle(map: MapLibreMap, styleId: MapStyleId): void {
   }
 }
 
+function createWaypointTriangleImage(): { width: number; height: number; data: Uint8Array } {
+  const size = 14;
+  const data = new Uint8Array(size * size * 4);
+  const r = 107; // #6B7280 muted slate
+  const g = 114;
+  const b = 128;
+  // Crisp upward triangle inside 14x14 canvas (pixelRatio: 2 => 7x7 CSS px)
+  for (let y = 2; y <= 11; y++) {
+    const progress = (y - 2) / 9; // 0 at apex, 1 at base
+    const halfW = progress * 5.2;
+    const minX = Math.round(7 - halfW);
+    const maxX = Math.round(7 + halfW);
+    for (let x = minX; x <= maxX; x++) {
+      if (x < 0 || x >= size) continue;
+      const idx = (y * size + x) * 4;
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = b;
+      data[idx + 3] = 235;
+    }
+  }
+  return { width: size, height: size, data };
+}
+
+function detectStyleTextFont(map: MapLibreMap): string[] | null {
+  const style = map.getStyle();
+  if (!style || !style.glyphs || !Array.isArray(style.layers)) return null;
+  for (const layer of style.layers) {
+    if (layer.type !== 'symbol') continue;
+    const layout = (layer as { layout?: Record<string, unknown> }).layout;
+    const tf = layout?.['text-font'];
+    if (Array.isArray(tf) && tf.length > 0 && typeof tf[0] === 'string') {
+      return tf as string[];
+    }
+  }
+  return null;
+}
+
 function ensureCustomSourcesAndLayers(map: MapLibreMap, compact: boolean): void {
   const ensureGeoJsonSource = (id: string) => {
     if (!map.getSource(id)) {
@@ -348,6 +391,15 @@ function ensureCustomSourcesAndLayers(map: MapLibreMap, compact: boolean): void 
   ensureGeoJsonSource(SRC_REMAINING);
   ensureGeoJsonSource(SRC_COMPLETED);
   ensureGeoJsonSource(SRC_RUNWAYS);
+  ensureGeoJsonSource(SRC_WAYPOINTS);
+
+  if (!map.hasImage(IMG_WAYPOINT_TRI)) {
+    try {
+      map.addImage(IMG_WAYPOINT_TRI, createWaypointTriangleImage(), { pixelRatio: 2 });
+    } catch {
+      // Ignore image registration races during style swap
+    }
+  }
 
   if (!map.getLayer(LYR_HISTORY_ROUTES)) {
     map.addLayer({
@@ -445,6 +497,54 @@ function ensureCustomSourcesAndLayers(map: MapLibreMap, compact: boolean): void 
         'line-opacity': 0.85,
       },
     });
+  }
+
+  if (!map.getLayer(LYR_WAYPOINTS_ICON) && map.hasImage(IMG_WAYPOINT_TRI)) {
+    map.addLayer({
+      id: LYR_WAYPOINTS_ICON,
+      type: 'symbol',
+      source: SRC_WAYPOINTS,
+      minzoom: compact ? 3.5 : 2.6,
+      layout: {
+        'icon-image': IMG_WAYPOINT_TRI,
+        'icon-size': compact ? 0.78 : 0.95,
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+      },
+      paint: {
+        'icon-opacity': 0.88,
+      },
+    });
+  }
+
+  if (!compact && !map.getLayer(LYR_WAYPOINTS_LABEL)) {
+    const textFont = detectStyleTextFont(map);
+    if (textFont) {
+      try {
+        map.addLayer({
+          id: LYR_WAYPOINTS_LABEL,
+          type: 'symbol',
+          source: SRC_WAYPOINTS,
+          minzoom: 4.0,
+          layout: {
+            'text-field': ['get', 'code'],
+            'text-font': textFont,
+            'text-size': 9.5,
+            'text-offset': [0, 1.0],
+            'text-anchor': 'top',
+            'text-letter-spacing': 0.08,
+            'text-allow-overlap': false,
+          },
+          paint: {
+            'text-color': '#8A93A2',
+            'text-halo-color': '#0D0F12',
+            'text-halo-width': 1.2,
+          },
+        });
+      } catch {
+        // Style without compatible glyphs — keep triangle markers only
+      }
+    }
   }
 }
 
@@ -682,6 +782,7 @@ export function FlightMap({
   destination,
   aircraft,
   flightNumber,
+  registration,
   airports = [],
   telemetry = null,
   mode,
@@ -955,6 +1056,7 @@ export function FlightMap({
     setGeoJsonData(map, SRC_COMPLETED, EMPTY_FEATURE_COLLECTION);
     setGeoJsonData(map, SRC_REMAINING, EMPTY_FEATURE_COLLECTION);
     setGeoJsonData(map, SRC_RUNWAYS, EMPTY_FEATURE_COLLECTION);
+    setGeoJsonData(map, SRC_WAYPOINTS, EMPTY_FEATURE_COLLECTION);
 
     clearMarkerMap(endpointMarkersRef.current);
     removeAircraftMarker();
@@ -1019,6 +1121,8 @@ export function FlightMap({
     const markersKey = `${p.origin.iata}:${p.destination.iata}:${p.compact ? 'c' : 'f'}:${p.airports.length}`;
     if (lastMarkersRouteKeyRef.current !== markersKey) {
       lastMarkersRouteKeyRef.current = markersKey;
+      // Static waypoint GeoJSON: updated strictly once per route / style load (zero periodic setData() thrashing)
+      setGeoJsonData(map, SRC_WAYPOINTS, routeGeo.waypoints);
 
       const desiredEndpoints = new Map<string, Airport>([
         [`origin:${p.origin.iata}`, p.origin],
@@ -1253,6 +1357,7 @@ export function FlightMap({
       setGeoJsonData(map, SRC_COMPLETED, EMPTY_FEATURE_COLLECTION);
       setGeoJsonData(map, SRC_REMAINING, EMPTY_FEATURE_COLLECTION);
       setGeoJsonData(map, SRC_RUNWAYS, EMPTY_FEATURE_COLLECTION);
+      setGeoJsonData(map, SRC_WAYPOINTS, EMPTY_FEATURE_COLLECTION);
       clearMarkerMap(endpointMarkersRef.current);
       clearMarkerMap(hubMarkersRef.current);
       removeAircraftMarker();
@@ -1399,6 +1504,7 @@ export function FlightMap({
         polishBaseStyle(map, p.activeStyle);
       }
       ensureCustomSourcesAndLayers(map, p.compact);
+      lastMarkersRouteKeyRef.current = '';
       applySceneData(map, false);
     };
 
@@ -1729,7 +1835,9 @@ export function FlightMap({
           <div class="ff-transponder__header">
             <div class="ff-transponder__id">
               <span class="ff-transponder__flight">{selectedNpc.callsign}</span>
-              <span class="ff-transponder__aircraft">{selectedNpc.aircraftType}</span>
+              <span class="ff-transponder__aircraft">
+                {selectedNpc.icaoType} · {selectedNpc.registration}
+              </span>
             </div>
             <button
               type="button"
@@ -1767,7 +1875,10 @@ export function FlightMap({
           <div class="ff-transponder__header">
             <div class="ff-transponder__id">
               <span class="ff-transponder__flight">{flightNumber ?? 'FF ---'}</span>
-              <span class="ff-transponder__aircraft">{aircraft?.name ?? 'Aircraft'}</span>
+              <span class="ff-transponder__aircraft">
+                {aircraft?.shortName ?? aircraft?.name ?? 'Aircraft'}
+                {registration ? ` · ${registration}` : ''}
+              </span>
             </div>
             <button
               type="button"

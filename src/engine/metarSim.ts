@@ -40,11 +40,21 @@ function roundToTwo(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+export function isLateNightLocalTime(timestampMs = Date.now()): boolean {
+  const local = new Date(timestampMs);
+  const mins = local.getHours() * 60 + local.getMinutes();
+  return mins >= 120 && mins <= 330; // 02:00 through 05:30 local time
+}
+
 /**
  * Synthesizes a deterministic local ICAO METAR report stable for each UTC hour.
  * Uses airport latitude, elevation, and runway heading with zero external APIs.
  */
-export function getSimulatedMetar(airport: Airport, nowMs = Date.now()): MetarReport {
+export function getSimulatedMetar(
+  airport: Airport,
+  nowMs = Date.now(),
+  flightStartedAtMs?: number,
+): MetarReport {
   const date = new Date(nowMs);
   const year = date.getUTCFullYear();
   const month = date.getUTCMonth();
@@ -138,7 +148,9 @@ export function getSimulatedMetar(airport: Airport, nowMs = Date.now()): MetarRe
   const dewC = tempC - dewSpreadC;
   const qnh = Math.round(clamp(qnhBase + (rng() * 2 - 1) * 5, 1004, 1026));
   const timeGroup = `${String(day).padStart(2, '0')}${String(utcHour).padStart(2, '0')}00Z`;
-  const raw = `${icao} ${timeGroup} ${dirStr}${spdStr}KT ${visibilityToken} ${skyToken} ${formatMetarTemp(tempC)}/${formatMetarTemp(dewC)} Q${qnh}`;
+  const quietSkies = isLateNightLocalTime(flightStartedAtMs ?? nowMs);
+  const rawBase = `${icao} ${timeGroup} ${dirStr}${spdStr}KT ${visibilityToken} ${skyToken} ${formatMetarTemp(tempC)}/${formatMetarTemp(dewC)} Q${qnh}`;
+  const raw = quietSkies ? `${rawBase} RMK QUIET SKIES` : rawBase;
 
   return {
     icao,

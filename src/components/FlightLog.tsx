@@ -1,5 +1,6 @@
 import type { ComponentChildren } from 'preact';
-import { useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { getFleetRegistration } from '../engine/registration';
 import type { Aircraft, Airport, FlightSession } from '../types';
 import './FlightLog.css';
 
@@ -35,6 +36,15 @@ const HEATMAP_HEIGHT =
   HEATMAP_TOP_AXIS_H + 7 * HEATMAP_STEP - HEATMAP_CELL_GAP + HEATMAP_BOTTOM_PAD;
 const HEATMAP_MONTH_MIN_GAP = 36;
 const HEATMAP_MONTH_LABEL_MAX_W = 24;
+
+const EQUALIZED_KM_PER_MIN = 14; // A320neo cruise baseline: 840 km/h = 14 km/min
+const EARTH_CIRCUMFERENCE_KM = 40_075;
+const EARTH_TO_MOON_KM = 384_400;
+const ODOMETER_BADGES = [
+  { thresholdKm: 1_644, label: 'TIFOSI SECTOR' },
+  { thresholdKm: 40_075, label: 'CIRCUMNAVIGATOR' },
+  { thresholdKm: 384_400, label: 'LUNAR TRANSFER' },
+] as const;
 
 const WEEKLY_CHART_W = 560;
 const WEEKLY_CHART_H = 220;
@@ -203,7 +213,41 @@ export function FlightLog({
     kind: 'ok' | 'err';
     message: string;
   } | null>(null);
+  const [cockpitSecretVisible, setCockpitSecretVisible] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const secretTapCountRef = useRef(0);
+  const secretTapResetRef = useRef<number | null>(null);
+  const secretToastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (secretTapResetRef.current !== null) window.clearTimeout(secretTapResetRef.current);
+      if (secretToastTimerRef.current !== null) window.clearTimeout(secretToastTimerRef.current);
+    };
+  }, []);
+
+  const handleCockpitStatusTap = () => {
+    secretTapCountRef.current += 1;
+    if (secretTapResetRef.current !== null) {
+      window.clearTimeout(secretTapResetRef.current);
+    }
+    if (secretTapCountRef.current >= 5) {
+      secretTapCountRef.current = 0;
+      setCockpitSecretVisible(true);
+      if (secretToastTimerRef.current !== null) {
+        window.clearTimeout(secretToastTimerRef.current);
+      }
+      secretToastTimerRef.current = window.setTimeout(() => {
+        setCockpitSecretVisible(false);
+        secretToastTimerRef.current = null;
+      }, 3600);
+      return;
+    }
+    secretTapResetRef.current = window.setTimeout(() => {
+      secretTapCountRef.current = 0;
+      secretTapResetRef.current = null;
+    }, 2200);
+  };
 
   const airportMap = useMemo(() => {
     const map = new Map<string, Airport>();
@@ -248,6 +292,32 @@ export function FlightLog({
       streakDays: computeStreakDays(activeDays),
     };
   }, [completedSessions]);
+
+  // Equalized Kilometers Flown Odometer (14 km/min across ALL completed + diverted sessions)
+  const odometer = useMemo(() => {
+    let totalAllMinutes = 0;
+    const allVisitedAirports = new Set<string>();
+    for (const s of sessions) {
+      totalAllMinutes += Math.max(0, s.actualDurationMin);
+      if (s.originIata) allVisitedAirports.add(s.originIata);
+      if (s.destinationIata) allVisitedAirports.add(s.destinationIata);
+    }
+    const earnedKm = Math.round(totalAllMinutes * EQUALIZED_KM_PER_MIN);
+    const earthMultiple = earnedKm / EARTH_CIRCUMFERENCE_KM;
+    const moonMultiple = earnedKm / EARTH_TO_MOON_KM;
+    const earthPct = Math.min(100, earthMultiple * 100);
+    const moonPct = Math.min(100, moonMultiple * 100);
+    const unlockedBadges = ODOMETER_BADGES.filter((b) => earnedKm >= b.thresholdKm);
+    return {
+      earnedKm,
+      earthMultiple,
+      moonMultiple,
+      earthPct,
+      moonPct,
+      airportsVisited: allVisitedAirports.size,
+      unlockedBadges,
+    };
+  }, [sessions]);
 
   // 26-week (182-day window) GitHub-style Heatmap (26 cols × 7 rows, ending on today's week)
   const heatmapData = useMemo(() => {
@@ -512,7 +582,20 @@ export function FlightLog({
       {/* Header Row */}
       <header class="fl-header">
         <div>
-          <span class="label-board">Logbook &amp; Archive</span>
+          <div class="fl-header-eyebrow">
+            <span class="label-board">Logbook &amp; Archive</span>
+            <button
+              type="button"
+              class="fl-status-tag mono"
+              onClick={handleCockpitStatusTap}
+              aria-label="Flight logbook status"
+            >
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 2.5C12.7 2.5 13.1 3.1 13.1 4V9L19.5 13.1V14.7L13.1 12.2V16.8L15.4 18.6V19.9L12 18.8L8.6 19.9V18.6L10.9 16.8V12.2L4.5 14.7V13.1L10.9 9V4C10.9 3.1 11.3 2.5 12 2.5Z" />
+              </svg>
+              <span>SYS · NOMINAL</span>
+            </button>
+          </div>
           <h1 class="fl-title">Flight Record</h1>
         </div>
 
@@ -607,6 +690,68 @@ export function FlightLog({
           <span class="label-board">Completed Flights</span>
           <div class="fl-kpi-value fl-val-amber mono">{kpis.completedCount}</div>
         </div>
+      </div>
+
+      {/* EQUALIZED KILOMETERS FLOWN ODOMETER & MILESTONES */}
+      <div class="fl-panel fl-odometer-panel" aria-label="Equalized kilometers flown odometer">
+        <div class="fl-odometer-head">
+          <div class="fl-odometer-primary">
+            <span class="label-board">Odometer &amp; Milestones · 14 km/min Equalized</span>
+            <div class="fl-odometer-readout mono">
+              <span>{odometer.earnedKm.toLocaleString()}</span>
+              <span class="fl-odometer-unit">KM</span>
+            </div>
+          </div>
+
+          <div class="fl-odometer-airports">
+            <span class="label-board">Airports Visited</span>
+            <span class="fl-odometer-airports-val mono">
+              {odometer.airportsVisited} / {airports.length} airports
+            </span>
+          </div>
+        </div>
+
+        <div class="fl-milestone-list">
+          <div class="fl-milestone-row">
+            <div class="fl-milestone-head">
+              <span class="fl-milestone-name">
+                Around the Earth <span class="fl-milestone-ref mono">(40,075 km)</span>
+              </span>
+              <span class="fl-milestone-val mono">{odometer.earthMultiple.toFixed(2)}× Earth</span>
+            </div>
+            <div class="fl-milestone-track">
+              <div
+                class="fl-milestone-fill is-earth"
+                style={{ width: `${odometer.earthPct.toFixed(2)}%` }}
+              />
+            </div>
+          </div>
+
+          <div class="fl-milestone-row">
+            <div class="fl-milestone-head">
+              <span class="fl-milestone-name">
+                Earth to the Moon <span class="fl-milestone-ref mono">(384,400 km)</span>
+              </span>
+              <span class="fl-milestone-val mono">{odometer.moonMultiple.toFixed(3)}× Moon</span>
+            </div>
+            <div class="fl-milestone-track">
+              <div
+                class="fl-milestone-fill is-moon"
+                style={{ width: `${odometer.moonPct.toFixed(2)}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {odometer.unlockedBadges.length > 0 && (
+          <div class="fl-odometer-badges" aria-label="Unlocked distance milestones">
+            {odometer.unlockedBadges.map((badge) => (
+              <span key={badge.label} class="fl-odometer-badge mono">
+                {badge.label}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* 26-WEEK (182-DAY) ACTIVITY HEATMAP */}
@@ -966,6 +1111,9 @@ export function FlightLog({
               const origin = airportMap.get(session.originIata);
               const dest = airportMap.get(session.destinationIata);
               const ac = aircraftMap.get(normalizeAircraftId(session.aircraftId));
+              const tailReg =
+                session.registration?.trim() ||
+                getFleetRegistration(session.aircraftId, origin?.country ?? 'India');
               const gate =
                 session.gate?.trim().toUpperCase() ||
                 deriveBoardingGate(session.originIata, session.flightNumber);
@@ -1035,7 +1183,9 @@ export function FlightLog({
                         </div>
                         <div class="fl-meta-pair">
                           <span class="label-board">Aircraft</span>
-                          <span class="fl-meta-val">{ac?.shortName ?? session.aircraftId}</span>
+                          <span class="fl-meta-val" title={`${ac?.shortName ?? session.aircraftId} · ${tailReg}`}>
+                            {ac?.shortName ?? session.aircraftId} · <span class="mono">{tailReg}</span>
+                          </span>
                         </div>
                         <div class="fl-meta-pair">
                           <span class="label-board">Intent</span>
@@ -1150,6 +1300,12 @@ export function FlightLog({
                             {Math.round(session.distanceNm).toLocaleString()} nm
                           </span>
                         </div>
+                        <div class="fl-drawer-item">
+                          <span class="label-board">Airframe &amp; Tail</span>
+                          <span class="fl-drawer-val mono">
+                            {ac?.name ?? session.aircraftId} · {tailReg}
+                          </span>
+                        </div>
                       </div>
 
                       <div class="fl-drawer-notes-row">
@@ -1213,6 +1369,11 @@ export function FlightLog({
           </div>
         )}
       </div>
+      {cockpitSecretVisible && (
+        <div class="fl-secret-toast mono" role="status" aria-live="polite">
+          SQUAWK 7700 CLEARED · 0% KERNEL PANIC
+        </div>
+      )}
     </section>
   );
 }

@@ -372,6 +372,30 @@
     "runway": { "designator": "16/34", "headingDeg": 162, "reciprocalDeg": 342, "lengthFt": 12795 }
   },
   {
+    "iata": "MXP",
+    "icao": "LIMC",
+    "name": "Milan Malpensa Airport",
+    "city": "Milan",
+    "country": "Italy",
+    "region": "EU",
+    "lat": 45.6306,
+    "lon": 8.7281,
+    "elevationFt": 768,
+    "runway": { "designator": "17/35", "headingDeg": 170, "reciprocalDeg": 350, "lengthFt": 12861 }
+  },
+  {
+    "iata": "NCE",
+    "icao": "LFMN",
+    "name": "Nice Côte d'Azur Airport",
+    "city": "Nice",
+    "country": "France",
+    "region": "EU",
+    "lat": 43.6584,
+    "lon": 7.2159,
+    "elevationFt": 12,
+    "runway": { "designator": "04/22", "headingDeg": 44, "reciprocalDeg": 224, "lengthFt": 9711 }
+  },
+  {
     "iata": "MUC",
     "icao": "EDDM",
     "name": "Munich Airport",

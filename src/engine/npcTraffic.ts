@@ -1,6 +1,7 @@
 import { AIRPORTS } from '../data';
 import type { Airport, NpcFlight } from '../types';
 import { haversineDistanceKm, sampleRoutePosition } from './flightMath';
+import { getIcaoAircraftCode, getNpcRegistration } from './registration';
 
 const KM_PER_NM = 1.852;
 const MS_PER_HOUR = 3_600_000;
@@ -22,6 +23,8 @@ interface ResolvedNpcFlight extends NpcFlightSpec {
   index: number;
   origin: Airport;
   destination: Airport;
+  icaoType: string;
+  registration: string;
   distanceKm: number;
   cycleDurationMs: number;
 }
@@ -288,6 +291,8 @@ const RESOLVED_NPC_FLIGHTS: ReadonlyArray<ResolvedNpcFlight> = (() => {
       index: i,
       origin,
       destination,
+      icaoType: getIcaoAircraftCode(spec.aircraftType),
+      registration: getNpcRegistration(spec.callsign, origin.country, spec.aircraftType),
       distanceKm,
       cycleDurationMs,
     });
@@ -374,6 +379,8 @@ export function getAmbientTrafficSnapshot(
       id: flight.id,
       callsign: flight.callsign,
       aircraftType: flight.aircraftType,
+      icaoType: flight.icaoType,
+      registration: flight.registration,
       originIata: flight.originIata,
       destinationIata: flight.destinationIata,
       position: sampled.position,

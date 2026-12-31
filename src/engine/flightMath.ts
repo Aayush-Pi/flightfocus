@@ -3,15 +3,18 @@ import corridorsData from '../data/corridors.json';
 import type {
   Aircraft,
   Airport,
+  AirwayWaypoint,
   FlightPhase,
   FlightRouteGeoJson,
   FlightTelemetry,
   GeoJsonLineFeature,
   GeoJsonPointFeature,
+  GeoJsonWaypointFeature,
   GeoPoint,
   HistoryRoutesGeoJson,
   RouteRecommendation,
 } from '../types';
+import { routeAirwayPath } from './airwayRouter';
 
 const EARTH_RADIUS_KM = 6371.0088;
 const KM_PER_NM = 1.852;
@@ -75,6 +78,8 @@ interface SampledRoute {
   arrRunway: { designator: string; headingDeg: number };
   corridorLabel: string | null;
   corridorWaypointCount: number;
+  waypoints: AirwayWaypoint[];
+  primaryAirway: string | null;
 }
 
 const CORRIDORS = corridorsData as CorridorsFile;
@@ -452,8 +457,22 @@ function pushUniquePoint(points: GeoPoint[], candidate: GeoPoint): void {
 
 function buildSampledRoute(origin: Airport, destination: Airport): SampledRoute {
   const directKm = haversineDistanceKm(origin, destination);
-  const corridor = resolveCorridor(origin, destination);
-  const waypoints = corridor.waypoints;
+  const airwayRoute = routeAirwayPath(origin, destination);
+  const fallbackCorridor =
+    airwayRoute.waypoints.length === 0 ? resolveCorridor(origin, destination) : null;
+
+  const namedWaypoints: AirwayWaypoint[] =
+    airwayRoute.waypoints.length > 0
+      ? airwayRoute.waypoints
+      : (fallbackCorridor?.waypoints ?? []).map((wp, idx) => ({
+          code: (wp.name ?? `WPT${String(idx + 1).padStart(2, '0')}`).toUpperCase().slice(0, 5),
+          lat: wp.lat,
+          lon: wp.lon,
+          airway: fallbackCorridor?.label ?? undefined,
+        }));
+
+  const waypoints: GeoPoint[] = namedWaypoints;
+  const primaryAirway = airwayRoute.primaryAirway ?? fallbackCorridor?.label ?? null;
 
   const firstTarget: GeoPoint = waypoints[0] ?? destination;
   const lastTarget: GeoPoint = waypoints[waypoints.length - 1] ?? origin;
@@ -480,6 +499,8 @@ function buildSampledRoute(origin: Airport, destination: Airport): SampledRoute 
       arrRunway,
       corridorLabel: null,
       corridorWaypointCount: 0,
+      waypoints: [],
+      primaryAirway: null,
     };
   }
 
@@ -598,6 +619,27 @@ function buildSampledRoute(origin: Airport, destination: Airport): SampledRoute 
   }
   const totalDistanceKm = cumDistKm[cumDistKm.length - 1];
 
+  // Attach monotonic cumulative route distance to each named airway waypoint.
+  const locatedWaypoints: AirwayWaypoint[] = [];
+  let searchStart = 0;
+  for (let w = 0; w < namedWaypoints.length; w++) {
+    const wp = namedWaypoints[w];
+    let bestIdx = searchStart;
+    let bestD = Infinity;
+    for (let i = searchStart; i < points.length; i++) {
+      const d = haversineDistanceKm(points[i], wp);
+      if (d < bestD) {
+        bestD = d;
+        bestIdx = i;
+      }
+    }
+    searchStart = bestIdx;
+    locatedWaypoints.push({
+      ...wp,
+      cumDistKm: cumDistKm[bestIdx],
+    });
+  }
+
   return {
     originIata: origin.iata,
     destinationIata: destination.iata,
@@ -609,8 +651,10 @@ function buildSampledRoute(origin: Airport, destination: Airport): SampledRoute 
     starKm,
     depRunway,
     arrRunway,
-    corridorLabel: corridor.label,
-    corridorWaypointCount: waypoints.length,
+    corridorLabel: primaryAirway,
+    corridorWaypointCount: locatedWaypoints.length,
+    waypoints: locatedWaypoints,
+    primaryAirway,
   };
 }
 
@@ -955,6 +999,24 @@ export function buildFlightRouteGeoJson(
     }
   }
 
+  const waypointFeatures: GeoJsonWaypointFeature[] = route.waypoints.map((wp, index) => {
+    const loc =
+      wp.cumDistKm !== undefined ? locateDistanceOnRoute(route, wp.cumDistKm) : null;
+    const lon = loc ? loc.unwrappedLon : wp.lon;
+    return {
+      type: 'Feature',
+      properties: {
+        code: wp.code,
+        airway: wp.airway ?? route.primaryAirway ?? 'DCT',
+        index,
+      },
+      geometry: {
+        type: 'Point',
+        coordinates: [lon, wp.lat],
+      },
+    };
+  });
+
   return {
     completed: {
       type: 'Feature',
@@ -995,6 +1057,10 @@ export function buildFlightRouteGeoJson(
     airports: {
       type: 'FeatureCollection',
       features: airportFeatures,
+    },
+    waypoints: {
+      type: 'FeatureCollection',
+      features: waypointFeatures,
     },
   };
 }
@@ -1267,6 +1333,28 @@ export function computeFlightTelemetry(
   );
   const groundSpeedKts = Math.max(0, Math.round(trueAirspeedKts + windComponentKts));
 
+  // Locate next upcoming airway waypoint & active airway ID in O(k) (k <= 12).
+  let nextWaypointCode: string | undefined;
+  let nextWaypointDistNm: number | undefined;
+  let activeAirway: string | undefined = route.primaryAirway ?? undefined;
+
+  if (phase !== 'ARRIVED') {
+    for (let i = 0; i < route.waypoints.length; i++) {
+      const wp = route.waypoints[i];
+      const wpDistKm = wp.cumDistKm ?? 0;
+      if (wpDistKm > distanceCoveredKm + 1) {
+        nextWaypointCode = wp.code;
+        nextWaypointDistNm = Math.max(1, Math.round(kmToNm(wpDistKm - distanceCoveredKm)));
+        activeAirway = wp.airway ?? activeAirway;
+        break;
+      }
+    }
+    if (!nextWaypointCode) {
+      nextWaypointCode = destination.iata.toUpperCase();
+      nextWaypointDistNm = Math.max(0, Math.round(kmToNm(distanceRemainingKm)));
+    }
+  }
+
   return {
     progress,
     phase,
@@ -1287,6 +1375,9 @@ export function computeFlightTelemetry(
     remainingMs,
     etaTimestamp: nowMs + remainingMs,
     timeScaleFactor: Math.round(timeScaleFactor * 100) / 100,
+    nextWaypointCode,
+    nextWaypointDistNm,
+    activeAirway,
   };
 }
 

@@ -16,6 +16,7 @@ import {
   recommendRoutes,
 } from './engine/flightMath';
 import { getSimulatedMetar } from './engine/metarSim';
+import { getFleetRegistration } from './engine/registration';
 import { createKeepAwakeController } from './platform/keepAwake';
 import {
   deleteSession,
@@ -202,14 +203,26 @@ export function App() {
   const utcHourBucketMs = Math.floor(nowMs / 3_600_000) * 3_600_000;
   const activeOrigin = activeContext?.origin ?? null;
   const activeDestination = activeContext?.destination ?? null;
+  const activeStartedAt = activeFlight?.startedAt;
   const originMetar = useMemo(
-    () => (activeOrigin ? getSimulatedMetar(activeOrigin, utcHourBucketMs) : null),
-    [activeOrigin?.iata, utcHourBucketMs]
+    () => (activeOrigin ? getSimulatedMetar(activeOrigin, utcHourBucketMs, activeStartedAt) : null),
+    [activeOrigin?.iata, utcHourBucketMs, activeStartedAt]
   );
   const destMetar = useMemo(
-    () => (activeDestination ? getSimulatedMetar(activeDestination, utcHourBucketMs) : null),
-    [activeDestination?.iata, utcHourBucketMs]
+    () =>
+      activeDestination
+        ? getSimulatedMetar(activeDestination, utcHourBucketMs, activeStartedAt)
+        : null,
+    [activeDestination?.iata, utcHourBucketMs, activeStartedAt]
   );
+
+  const activeRegistration = useMemo(() => {
+    if (!activeFlight || !activeContext) return undefined;
+    return (
+      activeFlight.plan.registration?.trim() ||
+      getFleetRegistration(activeContext.aircraft.id, activeContext.origin.country)
+    );
+  }, [activeFlight?.plan.registration, activeContext?.aircraft.id, activeContext?.origin.country]);
 
   const blendedWeather = useMemo(() => {
     if (!originMetar || !destMetar || !activeContext) {
@@ -472,6 +485,9 @@ export function App() {
       const session: FlightSession = {
         id: createSessionId(),
         flightNumber: activeFlight.plan.flightNumber,
+        registration:
+          activeFlight.plan.registration?.trim() ||
+          getFleetRegistration(activeContext.aircraft.id, activeContext.origin.country),
         startedAt: activeFlight.startedAt,
         completedAt,
         originIata: activeFlight.plan.originIata,
@@ -695,6 +711,7 @@ export function App() {
                 destination={activeContext.destination}
                 aircraft={activeContext.aircraft}
                 flightNumber={activeFlight.plan.flightNumber}
+                registration={activeRegistration}
                 airports={AIRPORTS}
                 telemetry={activeContext.telemetry}
                 mode={settings.lastMapMode}

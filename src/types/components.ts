@@ -13,6 +13,7 @@ export interface FlightMapProps {
   destination?: Airport;
   aircraft?: Aircraft;
   flightNumber?: string;
+  registration?: string;
   airports?: Airport[];
   telemetry?: FlightTelemetry | null;
   mode: MapProjectionMode;
