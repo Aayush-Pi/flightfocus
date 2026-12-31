@@ -2,10 +2,14 @@ node_modules/
 dist/
 .DS_Store
 *.local
+android/local.properties
+android/build/
 android/app/build/
+android/.gradle/
 .gradle/
 local.properties
 *.apk
 *.log
+*.tmp
 .vite/
 coverage/
