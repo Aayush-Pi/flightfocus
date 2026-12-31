@@ -13,6 +13,8 @@ import type {
   Airport,
   FlightPhase,
   FlightTelemetry,
+  MapProjectionMode,
+  MapStyleId,
   TimeOfDayMode,
   UserSettings,
   WindowViewMode,
@@ -47,6 +49,17 @@ const TIME_MODES: Array<{ id: TimeOfDayMode; label: string }> = [
   { id: 'day', label: 'Day' },
   { id: 'golden', label: 'Golden' },
   { id: 'night', label: 'Night' },
+];
+
+const MAP_STYLES: Array<{ id: MapStyleId; label: string }> = [
+  { id: 'dark', label: 'Dark' },
+  { id: 'fiord', label: 'Fiord' },
+  { id: 'satellite', label: 'Satellite' },
+];
+
+const MAP_PROJECTIONS: Array<{ id: MapProjectionMode; label: string }> = [
+  { id: 'globe', label: '3D Globe' },
+  { id: 'flat', label: '2D Flat' },
 ];
 
 const PHASE_LABELS: Record<FlightPhase, string> = {
@@ -844,6 +857,58 @@ export function InFlightHUD({
           </div>
 
           <div class="hud-drawer-section">
+            <span class="label-board hud-drawer-label">Map &amp; Traffic</span>
+            <div class="hud-drawer-map-stack">
+              <div class="hud-seg-group hud-drawer-seg-3" role="group" aria-label="Map style">
+                {MAP_STYLES.map((s) => {
+                  const active = settings.lastMapStyle === s.id;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      class={`hud-seg-btn mono ${active ? 'is-active' : ''}`}
+                      aria-pressed={active}
+                      onClick={() => onUpdateSettings({ lastMapStyle: s.id })}
+                    >
+                      {s.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div class="hud-drawer-map-row">
+                <div class="hud-seg-group hud-drawer-seg-2" role="group" aria-label="Map projection">
+                  {MAP_PROJECTIONS.map((p) => {
+                    const active = settings.lastMapMode === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        class={`hud-seg-btn mono ${active ? 'is-active' : ''}`}
+                        aria-pressed={active}
+                        onClick={() => onUpdateSettings({ lastMapMode: p.id })}
+                      >
+                        {p.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  class={`hud-eco-btn hud-drawer-tfc-btn mono ${settings.showTraffic ? 'is-active' : ''}`}
+                  aria-label={settings.showTraffic ? 'Hide ambient traffic' : 'Show ambient traffic'}
+                  aria-pressed={settings.showTraffic}
+                  onClick={() => onUpdateSettings({ showTraffic: !settings.showTraffic })}
+                >
+                  <TrafficIcon />
+                  <span>TFC</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="hud-drawer-section">
             <span class="label-board hud-drawer-label">Sky / Time of Day</span>
             <div class="hud-seg-group hud-drawer-seg-5" role="group" aria-label="Sky time of day">
               {TIME_MODES.map((t) => {
@@ -927,17 +992,6 @@ export function InFlightHUD({
               >
                 <FullscreenIcon active={isFullscreen} />
                 <span>{isFullscreen ? 'EXIT' : 'FULL'}</span>
-              </button>
-
-              <button
-                type="button"
-                class={`hud-eco-btn hud-drawer-sys-btn mono ${settings.showTraffic ? 'is-active' : ''}`}
-                aria-label={settings.showTraffic ? 'Hide ambient traffic' : 'Show ambient traffic'}
-                aria-pressed={settings.showTraffic}
-                onClick={() => onUpdateSettings({ showTraffic: !settings.showTraffic })}
-              >
-                <TrafficIcon />
-                <span>TRAFFIC</span>
               </button>
             </div>
           </div>

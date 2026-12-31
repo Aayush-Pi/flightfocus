@@ -71,16 +71,16 @@
   display: none;
 }
 
-/* Top-right controls: style pill + projection pill */
+/* Top-right controls: style pill + projection pill + traffic toggle (desktop >= 900px) */
 .ff-map__controls {
   position: absolute;
   top: var(--space-2);
   right: var(--space-2);
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 8px;
   z-index: 6;
   pointer-events: none;
 }
@@ -542,33 +542,30 @@
   display: none;
 }
 
-@media (max-width: 640px) {
-  .ff-map__toggle-btn {
-    padding: 4px 6px;
-  }
-
-  .ff-map__tfc-label--full {
+@media (max-width: 899px) {
+  /* Declutter mobile map canvas: map style, 3D/2D, and TFC live in the slide-up Cockpit Drawer */
+  .ff-map__controls,
+  .ff-map__caption {
     display: none;
   }
 
-  .ff-map__tfc-label--short {
-    display: inline;
-  }
-
-  .ff-map__controls {
-    max-width: calc(100% - 156px);
-  }
-
   .ff-map__offline {
-    top: 34px;
+    top: var(--space-2);
     left: var(--space-2);
     max-width: calc(100% - 16px);
+  }
+
+  .ff-map__recenter {
+    bottom: 36px;
+    right: var(--space-2);
+    min-height: 36px;
+    padding: 6px 12px;
   }
 
   .ff-transponder {
     left: var(--space-2);
     right: var(--space-2);
     width: auto;
-    bottom: 38px;
+    bottom: 40px;
   }
 }
