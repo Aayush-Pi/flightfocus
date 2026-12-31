@@ -1277,11 +1277,34 @@
   pointer-events: none;
 }
 
-.bf-bp-barcode {
+.bf-bp-thermal-strip {
   width: 100%;
-  height: 34px;
-  color: var(--text-primary);
-  opacity: 0.72;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 16px 9px;
+  background-color: #ECEFF4;
+  border-radius: 8px;
+}
+
+.bf-bp-barcode {
+  display: block;
+  width: 100%;
+  height: 46px;
+}
+
+.bf-bp-barcode-text {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: #4B5563;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 .bf-bp-stub-hint {

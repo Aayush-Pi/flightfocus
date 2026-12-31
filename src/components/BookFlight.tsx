@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { routeAirwayPath } from '../engine/airwayRouter';
 import { getFleetRegistration } from '../engine/registration';
+import { encodeCode128B } from '../utils/code128';
 import type {
   Aircraft,
   Airport,
@@ -165,33 +166,6 @@ function sanitizeGateInput(raw: string): string {
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '')
     .slice(0, 4);
-}
-
-function buildBarcodeBars(
-  seed: string,
-  totalWidth = 260,
-  maxBars = 72,
-): Array<{ x: number; w: number }> {
-  let hash = 2166136261;
-  for (let i = 0; i < seed.length; i++) {
-    hash ^= seed.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  const bars: Array<{ x: number; w: number }> = [];
-  let cursor = 0;
-  let idx = 0;
-  while (cursor < totalWidth - 4 && idx < maxBars) {
-    hash ^= hash << 13;
-    hash ^= hash >>> 17;
-    hash ^= hash << 5;
-    const h = hash >>> 0;
-    const barW = (h % 3) + 1;
-    const gapW = ((h >>> 4) % 3) + 1;
-    bars.push({ x: cursor, w: barW });
-    cursor += barW + gapW;
-    idx++;
-  }
-  return bars;
 }
 
 function computePaceLabel(realDurationMin: number, selectedDurationMin: number): {
@@ -641,13 +615,17 @@ export function BookFlight({
     return [...BASE_INTENT_TAGS, ...custom];
   }, [settings.customIntentTags]);
 
-  const barcodeBars = useMemo(() => {
-    return buildBarcodeBars(
-      `${flightNumber}-${origin?.iata ?? ''}-${destination?.iata ?? ''}-${gate}-${seat}`,
-      260,
-      72,
-    );
-  }, [flightNumber, origin?.iata, destination?.iata, gate, seat]);
+  const boardingBarcode = useMemo(() => {
+    const dep = origin?.iata ?? '---';
+    const arr = destination?.iata ?? '---';
+    const payload = [
+      'FF',
+      `${dep}-${arr}`,
+      registration || aircraft?.shortName || 'A320',
+      `${durationMin}M`,
+    ].join(' ');
+    return encodeCode128B(payload);
+  }, [origin?.iata, destination?.iata, registration, aircraft?.shortName, durationMin]);
 
   const canDepart = Boolean(origin && destination && aircraft && origin.iata !== destination.iata);
 
@@ -1641,16 +1619,31 @@ export function BookFlight({
               }`}
               style={stubDragStyle}
             >
-              <svg
-                class="bf-bp-barcode"
-                viewBox="0 0 260 34"
-                preserveAspectRatio="none"
-                aria-hidden="true"
+              <div
+                class="bf-bp-thermal-strip"
+                role="img"
+                aria-label={`Code 128B boarding pass barcode: ${boardingBarcode.text}`}
               >
-                {barcodeBars.map((bar, i) => (
-                  <rect key={i} x={bar.x} y={0} width={bar.w} height={34} fill="currentColor" />
-                ))}
-              </svg>
+                <svg
+                  class="bf-bp-barcode"
+                  viewBox={`0 0 ${boardingBarcode.totalModules} 48`}
+                  preserveAspectRatio="none"
+                  shapeRendering="crispEdges"
+                  aria-hidden="true"
+                >
+                  {boardingBarcode.rects.map((bar, i) => (
+                    <rect
+                      key={i}
+                      x={bar.x}
+                      y={0}
+                      width={bar.width}
+                      height={48}
+                      fill="#0B0D11"
+                    />
+                  ))}
+                </svg>
+                <span class="bf-bp-barcode-text mono">{boardingBarcode.text}</span>
+              </div>
 
               <div class="bf-bp-stub-hint mono">
                 {isRipped
